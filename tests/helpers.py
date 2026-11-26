@@ -71,6 +71,7 @@ class Base(unittest.TestCase):
         """Replace the template step/criterion rows with real ones (research already logged)."""
         p = self.plan(goal)
         self.run_s("log.py", os.path.join(goal, "log.md"), "E", "research: 2 findings, 1 cases, 0 open")
+        self.run_s("log.py", os.path.join(goal, "log.md"), "E", "overlap: none — test")
         self.run_s("log.py", os.path.join(goal, "log.md"), "E", "expectations: 9 settled, 0 asked")
         self.run_s("log.py", os.path.join(goal, "log.md"), "E", "db: none — test")
         self.run_s("log.py", os.path.join(goal, "log.md"), "E", "playback: confirmed")

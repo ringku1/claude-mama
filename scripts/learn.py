@@ -5,7 +5,13 @@ Usage:
   learn.py seen    "<pattern>" [section]   # one more consistent observation (new → Watching 1/1)
   learn.py contra  "<pattern>"             # the user did the opposite (count down; twice in a row → Watching)
   learn.py stated  "<pattern>" [section]   # the user said it outright → learned at once
+  learn.py choice  <mode|pr|base> "<value>"  # what the user picked at approval: one tally line per kind
   learn.py goal    "<what it was> (<type>, <n> steps): est <m>m / <size>, actual <m>m / ~<n>k"
+  … --repo <store>   # a preference that holds only in this repo: <store>/patterns.md, which wins there
+
+A choice is tallied, not worded: `- pr: auto ×3 · ask-at-end ×1 — last <date>` (mode: checkpointed |
+autonomous | quick; pr: ask-at-end | auto | none; base: a few words) — the most picked is the
+recommended option next time.
 
 Match an existing line by copying its pattern text (the part before the first " — ").
 A new pattern worded like an existing one is refused with that line shown — count it there
@@ -40,7 +46,7 @@ def find(lines, text):
 
 
 def words(text):
-    return {w[:-1] if len(w) > 4 and w.endswith("s") else w
+    return {w[:-1] if len(w) >= 3 and w.endswith("s") and not w.endswith("ss") else w
             for w in re.findall(r"[a-z0-9]+", text.lower()) if w not in STOP}
 
 
@@ -54,8 +60,8 @@ def similar(lines, text):
             continue
         old_text = l[2:].split(" — ")[0]
         old = words(old_text)
-        shared = len(new & old)
-        if (shared >= 3 and shared / max(min(len(new), len(old)), 1) >= 0.7) or \
+        shared, short = len(new & old), min(len(new), len(old))
+        if (shared >= 3 and shared / max(short, 1) >= 0.7) or (2 <= short <= 3 and shared == short) or \
                 difflib.SequenceMatcher(None, text.lower(), old_text.lower()).ratio() >= 0.8:
             return l
     return None
@@ -112,18 +118,60 @@ def fresh():
     return [l for l in t.split("\n") if not l.startswith("- <")]
 
 
+CHOICES = {"mode": {"checkpointed", "autonomous", "quick"}, "pr": {"ask-at-end", "auto", "none"}, "base": None}
+CHOICE_SECTION = "## Choices you make"
+
+
+def choice(lines, key, value, today):
+    """Count one more pick of `value` on the `<key>:` tally line (made if missing), most picked first."""
+    head = f"- {key}: "
+    i = next((n for n, l in enumerate(lines) if l.startswith(head)), None)
+    counts = {}
+    if i is not None:
+        for v, n in re.findall(r"([^·×]+?) ×(\d+)", lines.pop(i)[len(head):].split(" — ")[0]):
+            counts[v.strip()] = int(n)
+    counts[value] = counts.get(value, 0) + 1
+    tally = " · ".join(f"{v} ×{n}" for v, n in sorted(counts.items(), key=lambda kv: -kv[1]))
+    line = f"{head}{tally} — last {today}"
+    if i is not None:
+        lines.insert(i, line)
+    else:
+        insert(lines, CHOICE_SECTION, line)
+    return line
+
+
 def main():
+    global PATH, LOCK
     force = "--new" in sys.argv
     argv = [a for a in sys.argv if a != "--new"]
-    if len(argv) < 3 or argv[1] not in {"seen", "contra", "stated", "goal"}:
+    if "--repo" in argv:
+        i = argv.index("--repo")
+        if i + 1 >= len(argv):
+            sys.exit(__doc__)
+        store = argv[i + 1]
+        del argv[i:i + 2]
+        PATH, LOCK = os.path.join(store, "patterns.md"), os.path.join(store, ".shared.lock")
+    if len(argv) < 3 or argv[1] not in {"seen", "contra", "stated", "goal", "choice"}:
         sys.exit(__doc__)
+    if argv[1] == "choice":
+        if len(argv) != 4 or argv[2] not in CHOICES:
+            sys.exit(f"usage: learn.py choice <{'|'.join(CHOICES)}> \"<value>\"")
+        key, value = argv[2], " ".join(argv[3].split()).lower()
+        if CHOICES[key] is not None and value not in CHOICES[key]:
+            sys.exit(f"REFUSED: {key} is one of {' | '.join(sorted(CHOICES[key]))}")
+        if not value or "×" in value or "·" in value or " — " in value:
+            sys.exit("REFUSED: a choice is a few plain words")
     kind, text = argv[1], " ".join(argv[2].split())
     section = "## " + (argv[3] if len(argv) > 3 else DEFAULT)
     today = datetime.date.today().isoformat()
     os.makedirs(os.path.dirname(PATH), exist_ok=True)
     with open(LOCK, "a+") as lk, fileio.locked(lk):
         lines = open(PATH, encoding="utf-8").read().split("\n") if os.path.exists(PATH) else fresh()
-        if kind == "goal":
+        if not os.path.exists(PATH) and PATH != os.path.expanduser("~/.claude/mama/patterns.md"):
+            lines = ["# How you work in this repo (wins over ~/.claude/mama/patterns.md here)"] + lines[1:]
+        if kind == "choice":
+            out = choice(lines, argv[2], " ".join(argv[3].split()).lower(), today)
+        elif kind == "goal":
             insert(lines, GOALS, f"- {text} — last {today}")
             trim_goals(lines)
             out = lines[[i for i, l in enumerate(lines) if l.startswith(f"- {text}")][-1]]

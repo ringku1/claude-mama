@@ -494,6 +494,84 @@ class CI(CloseBase):
         self.assertNotIn("CI", self.close(r))
 
 
+def ago(minutes):
+    """HH:MM `minutes` from now (negative: ahead) — raw log lines must keep times rising, or the
+    log's clock rolls them to the next day."""
+    return (datetime.datetime.now() - datetime.timedelta(minutes=minutes)).strftime("%H:%M")
+
+
+class LateHunt(CloseBase):
+    """A round written up after the push says when it ran; the order checks use that time."""
+
+    def test_round_that_ran_before_the_push_needs_no_second_push_line(self):
+        g = self.ready_goal()  # hunt 1 clean, logged now
+        log = os.path.join(g, "log.md")
+        self.run_s("log.py", log, "E", "pushed abc1234 to feat/x")
+        self.run_s("log.py", log, "E", "ci abc1234: green — 1 run")
+        self.run_s("log.py", log, "E", f"hunt 2: 1 found, 0 real, 0 fixed — /code-review low (ran {ago(9)}–{ago(8)})")
+        out = self.close(g)
+        self.assertNotIn("the last push came before the last hunt", out)
+
+    def test_without_a_ran_time_order_is_file_order(self):
+        g = self.ready_goal()
+        log = os.path.join(g, "log.md")
+        self.run_s("log.py", log, "E", "pushed abc1234 to feat/x")
+        self.run_s("log.py", log, "E", "hunt 2: 1 found, 0 real, 0 fixed — /code-review low")
+        self.assertIn("the last push came before the last hunt", self.close(g, ok=False))
+
+    def test_a_ran_time_after_the_push_still_counts_as_after(self):
+        g = self.ready_goal()
+        log = os.path.join(g, "log.md")
+        self.append_log(g, f"E90 {ago(-2)} pushed abc1234 to feat/x",
+                        f"E91 {ago(-10)} hunt 2: 1 found, 0 real, 0 fixed — /code-review low (ran {ago(-5)})")
+        self.assertIn("the last push came before the last hunt", self.close(g, ok=False))
+
+    def test_extra_round_ok_given_before_a_round_written_up_late(self):
+        g = self.ready_goal()
+        log = os.path.join(g, "log.md")
+        self.set_tier(g, "standard")  # cap 1: round 2 needs the user's OK
+        self.append_log(g, f"D90 {ago(-2)} hunt: extra round, one low pass (tag: user)",
+                        f"E91 {ago(-2)} learn none",
+                        f"E92 {ago(-6)} hunt 2: 0 found, 0 real, 0 fixed — /code-review low (ran {ago(-3)}–{ago(-4)})")
+        self.assertNotIn("past the standard cap", self.close(g))
+        self.append_log(g, f"E93 {ago(-8)} hunt 3: 0 found, 0 real, 0 fixed — /code-review low (ran {ago(-1)})")
+        self.assertIn("round 3 is past the standard cap", self.close(g, ok=False))  # it ran before any OK for it
+
+    def test_metrics_draft_counts_fixes_and_findings(self):
+        g = self.ready_goal()  # hunt 1: 2 found
+        log = os.path.join(g, "log.md")
+        self.run_s("log.py", log, "E", "hunt 2: 5 found, 1 real, 0 fixed yet — /code-review high")
+        self.run_s("log.py", log, "E", "hunt 2: 5 found, 1 real, 1 fixed — /code-review high")  # the same round
+        self.run_s("plan-set.py", self.plan(g), "S+", "title=fix the race", "kind=fix", "verify=v", "notes=failing-first: T")
+        self.run_s("plan-set.py", self.plan(g), "S2", "status=running")
+        self.run_s("plan-set.py", self.plan(g), "S2", "status=done")
+        out = self.close(g)
+        self.assertIn("| fix rounds 1 |", out)
+        self.assertIn("hunt rounds 2 (real bugs 1)", out)
+        self.assertIn("| checker findings 7 |", out)
+
+    def test_metrics_line_must_hold_counts(self):
+        g = self.ready_goal()
+        with open(os.path.join(self.store, "lessons.md"), "w", encoding="utf-8") as f:
+            f.write(f"- {datetime.date.today()} demo build | steps 1 | tokens est S / ~0k | questions 1 "
+                    "(changed plan: yes) | fix rounds 0 | hunt rounds 1 (real bugs 0) | checker findings ?\n")
+        out = self.close(g, ok=False)
+        self.assertIn("has non-numbers (changed plan: yes, checker findings: ?)", out)
+        with open(os.path.join(self.store, "lessons.md"), "w", encoding="utf-8") as f:
+            f.write(f"- {datetime.date.today()} demo build | steps 1 | tokens est S / ~0k | questions 1 "
+                    "(changed plan: 1) | fix rounds 0 | hunt rounds 1 (real bugs 0) | checker findings 2\n")
+        self.close(g, ok=True)
+
+    def test_repo_patterns_count_as_learning(self):
+        g = self.ready_goal()
+        p = os.path.join(self.home, ".claude", "mama", "patterns.md")
+        os.utime(p, (1, 1))  # the user's file: untouched this goal
+        self.assertIn("patterns.md not updated", self.close(g, ok=False))
+        with open(os.path.join(self.store, "patterns.md"), "w", encoding="utf-8") as f:
+            f.write("# How you work in this repo\n")
+        self.close(g, ok=True)
+
+
 class MergedBranch(CloseBase):
     """A goal branch already merged into its base is deleted, so none is left behind."""
     git, setup_repo = Commits.git, Commits.setup_repo  # the repo, without rerunning Commits' tests

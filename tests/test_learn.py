@@ -105,6 +105,38 @@ class LearnLean(Learn):
         self.learn("seen", "Writes commit messages in English")  # unrelated: added
         self.assertTrue(os.path.exists(self.path() + ".bak"))
 
+    def test_short_pattern_inside_a_longer_one_is_similar(self):
+        self.learn("seen", "Picks 'ask me at the end' for PRs")
+        r = self.run_s("learn.py", "seen", "PR: ask at the end", ok=False)
+        self.assertIn("SIMILAR, not added: - Picks 'ask me at the end' for PRs", r)
+        self.learn("seen", "PR description at the end")  # shares two words, lacks 'ask': a different pattern
+        self.assertIsNotNone(self.section("PR description at the end")[1])
+
+    def test_choices_are_tallied_most_picked_first(self):
+        for v in ("ask-at-end", "auto", "auto", "AUTO"):
+            self.learn("choice", "pr", v)
+        text = open(self.path(), encoding="utf-8").read()
+        line = [l for l in text.split("\n") if l.startswith("- pr: ")]
+        self.assertEqual(len(line), 1, text)
+        self.assertRegex(line[0], r"^- pr: auto ×3 · ask-at-end ×1 — last \d{4}-\d\d-\d\d$")
+        self.assertLess(text.index("## Choices you make"), text.index("- pr: "))
+        self.assertLess(text.index("- pr: "), text.index("## How you like things done"))
+        self.learn("choice", "base", "the PR branch itself")
+        self.assertIn("- base: the pr branch itself ×1 — last ", open(self.path(), encoding="utf-8").read())
+        self.assertIn("REFUSED", self.run_s("learn.py", "choice", "pr", "sometimes", ok=False))
+        self.assertIn("usage", self.run_s("learn.py", "choice", "colour", "blue", ok=False))
+
+    def test_repo_preference_goes_to_the_store(self):
+        os.makedirs(self.store, exist_ok=True)
+        self.learn("stated", "Commit straight to main, no extra branches", "--repo", self.store)
+        repo_p = os.path.join(self.store, "patterns.md")
+        text = open(repo_p, encoding="utf-8").read()
+        self.assertTrue(text.startswith("# How you work in this repo"), text)
+        self.assertIn("- Commit straight to main, no extra branches — stated — last ", text)
+        self.assertFalse(os.path.exists(self.path()))  # the user's own file untouched
+        self.learn("choice", "pr", "none", "--repo", self.store)
+        self.assertIn("- pr: none ×1", open(repo_p, encoding="utf-8").read())
+
     def test_goals_keep_the_last_12(self):
         for n in range(15):
             self.learn("goal", f"goal {n} (fix, 1 steps): est {n + 1}m critical path / S, actual 1m / ~1k")

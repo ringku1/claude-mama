@@ -24,6 +24,7 @@ class PlanBase(Base):
         self.g = self.new_goal()
         self.p = self.plan(self.g)
         self.run_s("log.py", os.path.join(self.g, "log.md"), "E", "research none: test")
+        self.run_s("log.py", os.path.join(self.g, "log.md"), "E", "overlap: none — test")
         self.run_s("log.py", os.path.join(self.g, "log.md"), "E", "expectations: 9 settled, 0 asked")
         self.run_s("log.py", os.path.join(self.g, "log.md"), "E", "db: none — test")
         self.run_s("log.py", os.path.join(self.g, "log.md"), "E", "playback: confirmed")
@@ -172,6 +173,8 @@ class Expectations(Base):
         go = ("plan-set.py", p, "--header", "status=approved", "mode=autonomous", "budget=S")
         self.assertIn("expectations not covered", self.run_s(*go, ok=False))
         self.run_s("log.py", log, "E", "expectations: 7 settled, 2 asked")
+        self.assertIn("no overlap check", self.run_s(*go, ok=False))
+        self.run_s("log.py", log, "E", "overlap: none — git log origin/main --grep filter; gh pr list filter")
         self.assertIn("no database decision", self.run_s(*go, ok=False))
         self.run_s("log.py", log, "E", "db: agreed 2 changes")
         self.assertIn("no playback", self.run_s(*go, ok=False))
@@ -182,8 +185,8 @@ class Expectations(Base):
         g = self.new_goal()
         p, log = self.plan(g), os.path.join(g, "log.md")
         self.run_s("plan-set.py", p, "S+", "title=a", "verify=v")
-        for line in ("research none: test", "expectations: 9 settled, 0 asked", "db: agreed 1 changes",
-                     "playback: confirmed", "db: agreed 2 changes"):
+        for line in ("research none: test", "overlap: none — test", "expectations: 9 settled, 0 asked",
+                     "db: agreed 1 changes", "playback: confirmed", "db: agreed 2 changes"):
             self.run_s("log.py", log, "E", line)
         go = ("plan-set.py", p, "--header", "status=approved", "mode=autonomous", "budget=S")
         self.assertIn("predates the database decision", self.run_s(*go, ok=False))
@@ -197,6 +200,27 @@ class Expectations(Base):
         for line in ("research none: test", "expectations: 9 settled, 0 asked", "playback: confirmed"):
             self.run_s("log.py", log, "E", line)
         self.run_s("plan-set.py", p, "--header", "status=approved", "mode=autonomous", "budget=S")
+
+    def test_a_brief_doesnt_replace_the_overlap_check(self):
+        g = self.new_goal(kind="fix")
+        p, log = self.plan(g), os.path.join(g, "log.md")
+        self.run_s("plan-set.py", p, "S+", "title=a", "verify=v")
+        for line in ("research: user brief — 5 findings with exact fixes", "expectations: user brief",
+                     "db: none — t", "playback: confirmed"):
+            self.run_s("log.py", log, "E", line)
+        go = ("plan-set.py", p, "--header", "status=approved", "mode=checkpointed", "budget=S")
+        out = self.run_s(*go, ok=False)
+        self.assertIn("no overlap check", out)
+        self.assertIn("doesn't replace this check", out)
+        self.run_s("log.py", log, "E", "overlap: main has its own PDF stamping → follow its design")
+        self.run_s(*go)
+
+    def test_quick_goal_needs_no_overlap_line(self):
+        g = self.run_s("new-goal.py", self.store, "q", "fix", "t", "--quick").splitlines()[0]
+        p, log = self.plan(g), os.path.join(g, "log.md")
+        self.run_s("plan-set.py", p, "S+", "title=a", "verify=v")
+        self.run_s("log.py", log, "E", "playback: confirmed — You'll get: x")
+        self.run_s("plan-set.py", p, "--header", "status=approved")
 
     def test_quick_goal_needs_no_expectations(self):
         g = self.run_s("new-goal.py", self.store, "q", "fix", "t", "--quick").splitlines()[0]
@@ -424,7 +448,8 @@ class Tiers(Base):
         go = ("plan-set.py", p, "--header", "status=approved", "mode=checkpointed")
         self.assertIn("no research", self.run_s(*go, ok=False))
         for line, want in (("research: 1 findings, 0 cases, 0 open", "expectations not covered"),
-                           ("expectations: 5 settled, 1 asked", "no database decision"),
+                           ("expectations: 5 settled, 1 asked", "no overlap check"),
+                           ("overlap: none — t", "no database decision"),
                            ("db: none — t", "no playback"), ("playback: confirmed", "no budget ceiling")):
             self.run_s("log.py", log, "E", line)
             self.assertIn(want, self.run_s(*go, ok=False))

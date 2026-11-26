@@ -69,7 +69,7 @@ Skill files (`templates/`, `rules/`, `scripts/`) live in `${CLAUDE_SKILL_DIR}`; 
 
 ### 2. Research
 
-Read-only. Read `rules/research.md` and follow it (a review or audit with no stated outcome asks what it's for first): parallel lens agents map every branch of the work and every case before any question. It also **picks the tier** (Tiers, below) and sets it with `--header tier=<t>`. Log `E research: <n> findings, <m> cases, <k> open` (or `E research none: <why>` for a goal that needs none) — plan approval is refused without it.
+Read-only. Read `rules/research.md` and follow it (a review or audit with no stated outcome asks what it's for first): parallel lens agents map every branch of the work and every case before any question. It also **picks the tier** (Tiers, below) and sets it with `--header tier=<t>`. Log `E research: <n> findings, <m> cases, <k> open` (or `E research none: <why>` for a goal that needs none), and for code `E overlap: …` — is the work already on the base or in a PR (`rules/research.md` → Overlap)? Plan approval is refused without them.
 
 ### 3. Questions
 
@@ -100,7 +100,7 @@ Know your slug (from the conversation, the compaction summary, or `resume <slug>
 
 ## Learning the user
 
-`~/.claude/mama/patterns.md` sets your recommended options and settles questions it already answers (say so: "Using your usual: X"); the base branch is still always asked. When the user corrects you, overrides a recommendation or states a preference, record it right away with `scripts/learn.py` (never hand-edit); after any user decision: learn.py, or log `E learn none`. Full rules: `rules/state.md`.
+`~/.claude/mama/patterns.md` sets your recommended options and settles questions it already answers (say so: "Using your usual: X"); the base branch is still always asked. When the user corrects you, overrides a recommendation or states a preference, record it right away with `scripts/learn.py` (never hand-edit; `choice` for approval picks, `--repo <store>` for what holds only in this repo); after any user decision: learn.py, or log `E learn none`. Full rules: `rules/state.md`.
 
 ## Guards
 

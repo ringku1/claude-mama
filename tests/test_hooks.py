@@ -36,6 +36,7 @@ class HookBase(Base):
         else:
             g = self.new_goal(slug, sid=sid)
         self.run_s("log.py", os.path.join(g, "log.md"), "E", "research none: test", sid=sid)
+        self.run_s("log.py", os.path.join(g, "log.md"), "E", "overlap: none — test", sid=sid)
         self.run_s("log.py", os.path.join(g, "log.md"), "E", "expectations: 9 settled, 0 asked", sid=sid)
         self.run_s("log.py", os.path.join(g, "log.md"), "E", "db: none — test", sid=sid)
         self.run_s("log.py", os.path.join(g, "log.md"), "E", "playback: confirmed", sid=sid)
@@ -595,6 +596,56 @@ class Lean(HookBase):
                 self.run_s("log.py", log, "D", line)
                 self.run_s("log.py", log, "E", "wait agent")
                 self.assertIn("one more low round", json.loads(self.hook("stop"))["reason"])
+
+    def test_hunt_decision_given_before_a_round_written_up_late(self):
+        """The user said 'one more round' before the cap round was logged; the round's own ran time
+        puts it before that answer, so the cap is decided."""
+        g = self.running_goal()
+        log = os.path.join(g, "log.md")
+        self.run_s("plan-set.py", self.plan(g), "--header", "tier=standard")
+        now = datetime.datetime.now()
+        at = lambda m: (now + datetime.timedelta(minutes=m)).strftime("%H:%M")  # rising times: no day rollover
+        with open(log, "a", encoding="utf-8") as f:
+            f.write(f"D50 {at(3)} hunt: extra round, one low pass (tag: user)\nE50 {at(3)} learn none\n"
+                    f"E51 {at(6)} hunt 1: 4 found, 2 real, 2 fixed — /code-review high (ran {at(1)}–{at(2)})\n"
+                    f"E52 {at(6)} wait hunt 2\n")
+        os.utime(os.path.join(g, "overview.md"))
+        self.assertNotIn("one more low round", self.hook("stop"))
+
+    def delivered(self):
+        g = self.running_goal()
+        p, log = self.plan(g), os.path.join(g, "log.md")
+        self.run_s("step.py", p, "S1", "running")
+        self.run_s("step.py", p, "S1", "done", "built and verified")
+        self.run_s("log.py", log, "E", "pushed abc1234 to feat/x")
+        self.run_s("log.py", log, "E", "ci abc1234: green — 1 run")
+        self.run_s("plan-set.py", p, "--header", "status=waiting")
+        os.utime(os.path.join(g, "overview.md"))
+        return g, p, log
+
+    def test_delivered_goal_left_waiting_is_told_to_close(self):
+        g, p, log = self.delivered()
+        reason = json.loads(self.hook("stop"))["reason"]
+        self.assertIn("Every step is done and the work is pushed, but the goal is still open", reason)
+        self.assertEqual(self.hook("stop"), "")  # once
+
+    def test_a_pending_question_holds_the_close(self):
+        g, p, log = self.delivered()
+        self.run_s("log.py", log, "Q", "question | CI is red, not from this branch | options: deliver / fix | recommended: deliver")
+        self.assertNotIn("still open", self.hook("stop"))
+        self.run_s("log.py", log, "D", "ci: deliver with red CI — fails on main too (tag: user)")
+        self.run_s("log.py", log, "E", "learn none")
+        self.assertIn("still open", self.hook("stop"))
+
+    def test_new_work_after_the_push_isnt_delivered(self):
+        g, p, log = self.delivered()
+        self.run_s("plan-set.py", p, "--header", "status=running")
+        self.run_s("plan-set.py", p, "S+", "title=b", "verify=v")
+        self.run_s("step.py", p, "S2", "running")
+        self.run_s("step.py", p, "S2", "done", "review fix")
+        self.run_s("log.py", log, "E", "wait review")
+        os.utime(os.path.join(g, "overview.md"))
+        self.assertNotIn("still open", self.hook("stop"))  # done after the last push: push it first
 
     def test_hunt_cap_quiet_while_the_question_is_pending(self):
         g, log = self.capped_goal()

@@ -18,7 +18,8 @@ Guards (they enforce the skill's rules, so state can't drift):
 - a step set to running whose deps aren't done prints a WARNING
 - header status approved/running needs mode checkpointed|autonomous|quick (ask the user); the first
   approval of a full goal also needs `E research`, `E expectations` and `E playback` log lines — a
-  build/fix/mixed goal also `E db` before the playback —
+  build/fix/mixed goal also `E overlap` (the work isn't already on the base or in a PR) and `E db`
+  before the playback —
   (rules/research.md, rules/questions.md) and a budget ceiling; a quick goal's needs `E playback`
 - budget is always `~<spent>k / <size>`, size S, M or `L <n>k|M` (e.g. `L 800k`, `L 1.5M`): the Stop hook measures
   the spend part and reads the ceiling from the size, so neither can be dropped
@@ -264,6 +265,12 @@ def guard_header(path, lines, updates):
                  "(each point settled with a source, or asked), then log `E expectations: <n> settled, <m> asked`.")
     db = [m.start() for m in re.finditer(r"^E\d+ \S+ db\b", log, re.M)]
     code_goal = header_value(lines, "type") in ("build", "fix", "mixed")
+    if first_go and mode != "quick" and code_goal and not re.search(r"^E\d+ \S+ overlap\b", log, re.M):
+        sys.exit("REFUSED: no overlap check. Before planning code, check that the work isn't done or under way "
+                 "elsewhere (rules/research.md → Overlap): origin/<base> (`git log origin/<base> -i --grep '<keyword>'`, "
+                 "the files you'd add), and open or merged PRs (`gh pr list --state all --search '<keyword>'`); "
+                 "then log `E overlap: none — <what you searched>` or `E overlap: <what exists> → <what it changes>`. "
+                 "A brief the user brought answers questions; it doesn't replace this check.")
     if first_go and mode != "quick" and code_goal and not db:
         sys.exit("REFUSED: no database decision. If research found database changes, propose the whole design "
                  "and discuss it with the user until they agree (rules/questions.md → Database changes), then log "

@@ -56,13 +56,15 @@ Comment right after plan approval (what will change, 1-2 lines), after each push
 
 ## Close
 
+Your delivery ends at the push (and PR): close the goal then, in the same turn. Never leave it `waiting` on the user's review or merge — what they ask for later reopens it (`/mama change <slug>`). CI red with failures that aren't this goal's is the one question before closing: deliver with red CI / fix here. The Stop hook flags a goal with every step done and a push after them that is still open.
+
 1. Regenerate `overview.md` with the Final report: built/found, how verified, `unverified` steps (what didn't run, where it will) and the user's acceptance (`D unverified accepted: … (tag: user)`), decisions worth review, parked follow-ups, spend.
 2. Learning — all required:
    - `<store>/lessons.md` (append under `scripts/lock.py <store>/.shared.lock`) — one metrics line, then any lessons:
      `<date> <slug> <type> | steps <n> | time est <m>m critical path (sum <m>m) / actual <m>m (active <m>m) | tokens est <S/M/L> / ~<n>k | questions <n> (changed plan: <n>) | fix rounds <n> | hunt rounds <n> (real bugs <n>) | checker findings <n> | compactions <n> | wrong assumptions <n> | reversed decisions <n>`
      Actual = first to last log line, across days (log.py writes a `-- YYYY-MM-DD` marker on date change); active excludes user waits and idle gaps over 2h. Tokens: from close-check's `METRICS:` line (run it first; it drafts this line).
    - `<store>/profile.md` — update facts this goal changed (command, convention, shared "keep X in sync").
-   - `~/.claude/mama/patterns.md` via `scripts/learn.py` — `seen` per user choice (mode, PR, branch), and `goal "<kind, steps>: est <m>m critical path / <size>, actual <m>m (active <m>m) / <n>k measured"`, which close-check prints as `LEARN:` (never guessed).
+   - `~/.claude/mama/patterns.md` via `scripts/learn.py` — `choice mode|pr|base "<value>"` per approval choice (a tally, never reworded), and `goal "<kind, steps>: est <m>m critical path / <size>, actual <m>m (active <m>m) / <n>k measured"`, which close-check prints as `LEARN:` (never guessed).
 3. Clean up only what this run created: step worktrees, temp files, processes it started. Goal worktree: branch pushed and tree clean → `git worktree remove` (branch stays); else keep it and say where. Never stop the user's servers or containers. After `git -C <main checkout> fetch --prune origin`: a branch this goal created that is already merged into its base (fast-forwarded, or its PR merged) → delete it on origin and locally, log `E branch deleted <branch>`; a branch it only continued → `E branch kept: <why>`. The close check flags a merged branch still there.
 4. Run `bash ${CLAUDE_SKILL_DIR}/scripts/py ${CLAUDE_SKILL_DIR}/scripts/close-check.py <store>/<slug>`. It lists what's missing (criteria evidence, step times, Trello line, metrics line, patterns update) and prints a prefilled metrics line: paste into `lessons.md`, fill the `?` fields. Status `done` only when it prints OK.
 5. Tell the user briefly: done, branch, PR status, overview location.

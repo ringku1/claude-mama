@@ -20,7 +20,7 @@ Waiting time is logged so estimates use active time: `plan-set --header status=w
 - `plan-set.py`:
   - stamps step start/end; warns on a step started before its deps; refuses a typed end before the start (past midnight: `end=now`);
   - refuses `status=approved|running` without a mode;
-  - refuses a full or standard goal's first approval without `E research …`, `E expectations …`, `E playback …` (build/fix/mixed: `E db …` before the playback) and `budget=…` in the same call; a quick goal's without its one-line playback; a budget below tokens likely without `D budget … (tag: user)`;
+  - refuses a full or standard goal's first approval without `E research …`, `E expectations …`, `E playback …` (build/fix/mixed: `E overlap …` and `E db …` before the playback) and `budget=…` in the same call; a quick goal's without its one-line playback; a budget below tokens likely without `D budget … (tag: user)`;
   - refuses `status=done` until `close-check.py` passes;
   - keeps `budget` as `~<n>k / S|M|L <n>k|M` (e.g. `L 800k`, `L 1.5M`); refuses a raise past 2× the `approved:` size without `D budget … (tag: user)`;
   - allows `pr` only as `ask-at-end | auto | none | declined | <url>`;
@@ -36,6 +36,7 @@ Waiting time is logged so estimates use active time: `plan-set --header status=w
   - is quick and past 300k tokens or 30 active minutes with no `D … quick …` answer (offer a full goal);
   - changed scope, went `waiting` or closed after the overview's hand-written parts were last written;
   - has a user decision with no learning after it (not in quick mode);
+  - has every step done and a push after them, yet is still open (`running` / `waiting` with no question pending): close it (`rules/delivery.md` → Close);
   - is `done` while the close check fails.
 
   It blocks when a problem appears or the list changes, never twice on an identical list. Hook failures never block; they go to `~/.claude/mama/hook-errors.log`. Each Stop on an open goal writes `<goal>/.heartbeat` (time + spend).
@@ -44,7 +45,7 @@ Waiting time is logged so estimates use active time: `plan-set --header status=w
 
 Beyond SKILL.md: a pattern also shapes the plan and overview; explicit user instructions and repo rules beat it.
 - **Learn** immediately when the user corrects your work or plan, overrides a recommendation or states a preference; at close, their choices (options, mode, PR), goal size, estimate vs actual.
-- **Write** with `scripts/learn.py seen|contra|stated|goal "<pattern>"` (locks, counts, dates, promotes). After any user decision: learn.py, or log `E learn none`.
+- **Write** with `scripts/learn.py seen|contra|stated|goal "<pattern>"` (locks, counts, dates, promotes); an approval choice with `learn.py choice mode|pr|base "<value>"` (one tally line each). Reuse an existing line's exact words — learn.py refuses a near-duplicate and shows the line to count instead. A preference that holds only in this repo (its branches, PR flow, tools) → add `--repo <store>`: `<store>/patterns.md`, which wins over the user's file here. After any user decision: learn.py, or log `E learn none`.
 - **Format**: `<pattern> — <n>/<m> — last <date>`, one line each. Learned at ≥3 consistent observations, else under "Watching"; a preference stated outright is learned at once (`stated`). A contradiction lowers the count; two in a row move a learned line back to Watching; one contradicted down to 0 is deleted.
 - **Never** record secrets, client data or repo facts (those go in `profile.md` / `lessons.md`).
 

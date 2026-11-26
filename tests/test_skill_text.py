@@ -35,7 +35,7 @@ class SkillText(unittest.TestCase):
         # from the instructions leaves the model unable to satisfy its guard.
         text = "\n".join([read("SKILL.md")] + [read(os.path.join("rules", f)) for f in os.listdir(os.path.join(ROOT, "rules"))]
                          + [read(os.path.join("templates", "log.md"))])
-        for token in ("E research", "E research none", "E expectations", "E playback", "E db", "E dispatch",
+        for token in ("E research", "E research none", "E overlap", "E expectations", "E playback", "E db", "E dispatch",
                       "E wait", "E waiting", "E resume", "E hunt", "E hunt none", "E learn none", "E profile none",
                       "E pushed", "E ci", "D ci: deliver with red CI", "E branch deleted", "E branch kept", "E compaction", "known issues", "tag: user", "/code-review", "D budget"):
             self.assertIn(token, text, f"{token!r} is checked by a guard but no longer taught")

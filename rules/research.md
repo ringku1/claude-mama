@@ -4,7 +4,7 @@ Map every branch of the work before asking anything; a case found mid-run costs 
 
 ## Lenses
 
-Read `rules/agents.md`, then dispatch the **research lenses** as read-only agents in one message (`read_limit`). Meanwhile read the repo rules, `~/.claude/mama/patterns.md` (learned lines only), `lessons.md` and `profile.md` (create it if absent) yourself.
+Read `rules/agents.md`, then dispatch the **research lenses** as read-only agents in one message (`read_limit`). Meanwhile read the repo rules, `~/.claude/mama/patterns.md` (learned lines only) and this repo's `<store>/patterns.md` if any (it wins here), `lessons.md` and `profile.md` (create it if absent) yourself, and run the overlap check below.
 
 | Lens | Finds |
 | ---- | ----- |
@@ -13,6 +13,10 @@ Read `rules/agents.md`, then dispatch the **research lenses** as read-only agent
 | **Cases** | Every branch to handle: entity variants and types, roles and permissions, states and transitions, tenancy, empty / limits / errors, concurrency, existing data, i18n; each with how the code handles it today, or "unknown". |
 | **Rules & proof** | Applicable repo rules, skills and enforcement tests; how this area is tested and what tests need (DB env, fixtures). |
 | **Design** (UI work) | The design screen(s): regions, states, copy; what the input asks for that the design lacks, and the reverse. |
+
+## Overlap
+
+Before any question on a build, fix or mixed goal: is this work already done, or under way, somewhere else? Search `origin/<base>` (`git log origin/<base> -i --grep '<keyword>'`, and whether the files you'd add already exist there) and PRs (`gh pr list --state all --search '<keyword>'`), for each feature or card in the goal. Found → it changes the goal (build on it, drop it, or ask) before you plan. Log `E overlap: none — <what you searched>` or `E overlap: <what exists> → <what it changes>`; plan-set refuses a standard or full approval without it. A brief the user brought (findings, exact fixes, research done elsewhere) settles questions, not this check: the code may have moved since.
 
 ## Pick the tier
 

@@ -8,12 +8,15 @@ with --log, appends it to the goal's log through log.py:
   ci <sha>: green — 3 runs                                          exit 0
   ci <sha>: red — test (failure) <url>; …                           exit 1
   ci <sha>: pending — 2 of 3 runs still running after <m>m          exit 3
-  ci none: <why> (no gh, not signed in, no run started for <sha>)   exit 0
+  ci none: <why> (no gh, not signed in, no workflows or all of them off, no run started)   exit 0
+When no active workflow in <sha>'s own files runs on a push or PR (`gh workflow list --all`, `on:`),
+it answers at once instead of waiting for a run that won't come.
 MAMA_CI_POLL (seconds between asks, default 15) and MAMA_CI_APPEAR (seconds to wait for a first run,
 default 120) are for tests.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -49,6 +52,82 @@ def runs(repo, sha):
     return list(latest.values())
 
 
+PUSH_EVENTS = {"push", "pull_request", "pull_request_target", "merge_group"}
+
+
+def triggers(text):
+    """The events a workflow file's top-level `on:` names, or None when it can't be read simply."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        m = re.match(r"""^(?:on|"on"|'on'|true):\s*(.*?)\s*(?:#.*)?$""", line)
+        if not m:
+            continue
+        if m.group(1):  # on: push  /  on: [push, pull_request]
+            return set(re.findall(r"[a-z_]+", m.group(1)))
+        found, indent = set(), None
+        for nxt in lines[i + 1:]:
+            if not nxt.strip() or nxt.lstrip().startswith("#"):
+                continue
+            if not nxt[0].isspace():
+                break
+            ind = len(nxt) - len(nxt.lstrip())
+            indent = ind if indent is None else indent
+            if ind == indent:
+                k = re.match(r"\s*-?\s*([a-z_]+)", nxt)
+                if k:
+                    found.add(k.group(1))
+        return found or None
+    return None
+
+
+def workflows(repo):
+    """The repo's workflows [{name, state, path}], or None when GitHub can't say."""
+    gh = shutil.which("gh")
+    if not gh:
+        return None
+    try:
+        r = subprocess.run([gh, "workflow", "list", "--all", "--json", "name,state,path"],
+                           cwd=repo, capture_output=True, text=True, timeout=60)
+        flows = json.loads(r.stdout or "null") if r.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+    return flows if isinstance(flows, list) else None
+
+
+def no_ci(repo, sha, flows):
+    """Why no CI runs on <sha> — no active workflow that a push or PR starts, read from that commit's
+    own workflow files — or None (one may run, or GitHub or git couldn't say: then the runs decide)."""
+    if flows is None:
+        return None
+    off = sorted({f.get("name", "?") for f in flows if f.get("state") != "active"})
+    why = "no active workflow runs on a push or PR" + (f" (off: {', '.join(off)})" if off else "")
+    if not flows:
+        return "the repo has no CI workflows"
+    if not any(f.get("state") == "active" and f.get("path", "").startswith(".github/") for f in flows):
+        return why  # nothing that a push starts is on: no need to read the commit
+    try:
+        known = subprocess.run(["git", "-C", repo, "cat-file", "-e", f"{sha}^{{commit}}"],
+                               capture_output=True, timeout=10).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        known = False
+    if not known:
+        return None  # the commit isn't here to read its workflows: the runs decide
+    for f in flows:
+        path = f.get("path", "")
+        if f.get("state") != "active" or not path.startswith(".github/"):
+            continue  # off, or GitHub's own (dynamic/…: Dependabot), which a push doesn't start
+        try:
+            r = subprocess.run(["git", "-C", repo, "show", f"{sha}:{path}"], capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if r.returncode != 0:
+            continue  # not in this commit: it can't run on it
+        on = triggers(r.stdout)
+        if on is None or on & PUSH_EVENTS:
+            return None
+    return why
+
+
 def full_sha(repo, sha):
     """`gh run list --commit` matches only a full hash; a short one finds nothing."""
     try:
@@ -63,12 +142,18 @@ def verdict(repo, sha, timeout_min=30):
     poll = float(os.environ.get("MAMA_CI_POLL", "15"))
     appear = float(os.environ.get("MAMA_CI_APPEAR", "120"))
     start = time.time()
-    short = sha[:9]
-    sha = full_sha(repo, sha)
+    full = full_sha(repo, sha)
+    short = sha[:9] if re.fullmatch(r"[0-9a-fA-F]{4,40}", sha) else full[:9]  # a ref (HEAD) shows its commit
+    flows = workflows(repo)
+    off = no_ci(repo, full, flows)
+    if off:
+        return 0, f"ci none: {off}"
+    switched_off = {f.get("name") for f in flows or [] if f.get("state") != "active"}
     while True:
-        found = runs(repo, sha)
+        found = runs(repo, full)
         if isinstance(found, str):
             return 0, f"ci none: {found}"
+        found = [r for r in found if r.get("workflowName") not in switched_off]  # an old run of a workflow now off
         waited = time.time() - start
         if not found:
             if waited >= appear:

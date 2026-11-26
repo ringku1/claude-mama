@@ -252,11 +252,14 @@ def unlearned(plan):
     last = idx[-1]
     if any(kind == "E" and re.match(r"learn\b", text) for _, kind, _, text in tl[last + 1:]):
         return False
-    try:
-        mt = datetime.datetime.fromtimestamp(os.path.getmtime(os.path.expanduser("~/.claude/mama/patterns.md")))
-    except OSError:
-        return True
-    return mt < tl[last][0]
+    times = []
+    for p in (os.path.expanduser("~/.claude/mama/patterns.md"),  # the user's, or this repo's (learn.py --repo)
+              os.path.join(os.path.dirname(os.path.dirname(plan)), "patterns.md")):
+        try:
+            times.append(datetime.datetime.fromtimestamp(os.path.getmtime(p)))
+        except OSError:
+            pass
+    return not times or max(times) < tl[last][0]
 
 
 AUTO_START = "<!-- mama:auto:start -->"
@@ -366,8 +369,6 @@ def quick_outgrown(g, spent):
     return total is not None and total - cc.waiting_minutes(log, start) >= QUICK_MINUTES
 
 
-HUNT_LINE = re.compile(r"^E\d+ \S+ hunt (\d+):.*$", re.M)
-HUNT_DECISION = re.compile(r"^D\d+ \S+ (?:hunt: extra round|.*deliver with known issues).*tag: user", re.M)  # close-check's EXTRA / DELIVER
 
 
 def hunt_capped(g):
@@ -384,10 +385,36 @@ def hunt_capped(g):
     cap = HUNT_CAP[g["tier"]]
     if k < cap or not by_round[k]:
         return None
-    last = [m.end() for m in HUNT_LINE.finditer(log) if int(m.group(1)) == k][-1]
-    if HUNT_DECISION.search(log[last:]):
+    with open(g["plan"], encoding="utf-8") as f:
+        start = clock.start_of(f.read(3000))
+    if _load("mama_close_check", "close-check.py").hunt_decided(log, k, start):  # by when things happened
         return None
     return k, by_round[k], cap
+
+
+FINISHED = {"done", "unverified"}
+SKIPPED = {"obsolete", "parked"}
+
+
+def delivered_open(g):
+    """The goal is still open though its work is delivered: every live step finished, and a push after
+    the last step finished (or a push, when no step line is logged) — so nothing is left but closing.
+    A question still waiting for the user's answer (a Q line after the last `tag: user` decision) holds it."""
+    if g["status"] not in ("running", "waiting"):
+        return False
+    with open(g["plan"], encoding="utf-8") as f:
+        steps = _load("mama_estimate", "estimate.py").steps_of(f.read())
+    live = [s for s in steps if s[3] not in SKIPPED]
+    if not live or any(s[3] not in FINISHED for s in live):
+        return False
+    log = log_text(g["plan"])
+    pushes = [m.start() for m in re.finditer(r"^E\d+ \S+ pushed\b", log, re.M)]
+    dones = [m.start() for m in re.finditer(r"^E\d+ \S+ (?:done|unverified) S\d+", log, re.M)]
+    if not pushes or (dones and pushes[-1] < dones[-1]):
+        return False
+    asked = [m.start() for m in re.finditer(r"^Q\d+ ", log, re.M)]
+    answered = [m.start() for m in re.finditer(r"^D\d+ .*tag: user", log, re.M)]
+    return not (asked and (not answered or asked[-1] > answered[-1]))
 
 
 def measure_budget(plan, transcript, closed=False):
@@ -585,7 +612,18 @@ def stop(inp, g):
             "(fix steps, failing-first), then set status waiting and ask the user: deliver with known issues / one "
             "more low round — log the answer as `D hunt: deliver with known issues … (tag: user)` or "
             "`D hunt: extra round … (tag: user)` (rules/loop.md → Bug hunt).")
-    if g["status"] == "running" and not waiting_on_background(g["plan"]):
+    try:
+        delivered = not late() and delivered_open(g)
+    except Exception as e:
+        report("stop", e)
+        delivered = False
+    if delivered:
+        problems.append(
+            "Every step is done and the work is pushed, but the goal is still open. Close it now (rules/delivery.md → "
+            "Close): final report, lessons, close check, status done — your delivery ends at the push. A review or "
+            "change the user asks for later reopens it (`/mama change <slug>`). CI red with failures that aren't this "
+            "goal's: first ask deliver with red CI / fix here (`D ci: deliver with red CI … (tag: user)`).")
+    elif g["status"] == "running" and not waiting_on_background(g["plan"]):
         problems.append(
             f"Goal is still marked running ({g['progress']}). Continue with the next step, or set an honest "
             "status (waiting / paused / blocked) — or, to wait on your own background work, make `E dispatch …` "

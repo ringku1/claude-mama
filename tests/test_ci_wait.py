@@ -16,6 +16,9 @@ FAKE_GH = """#!{py}
 import json, os, sys
 calls = os.environ["FAKE_GH_STATE"]
 answers = json.load(open(calls))
+if sys.argv[1:3] == ["workflow", "list"]:
+    print(json.dumps(answers.get("workflows", [{{"name": "CI", "state": "active", "path": ".github/workflows/ci.yml"}}])))
+    sys.exit(0)
 n = len(answers["seen"])
 answers["seen"].append(sys.argv[1:])
 json.dump(answers, open(calls, "w"))
@@ -35,19 +38,19 @@ def run(name, status="completed", conclusion="success", at="2026-11-20T10:00:00Z
 
 @unittest.skipIf(os.name == "nt", "the fake gh is a shebang script")
 class CIWait(Base):
-    def wait(self, replies, *extra, gh=True):
-        env = self.fake_env(replies, gh)
+    def wait(self, replies, *extra, gh=True, workflows=None):
+        env = self.fake_env(replies, gh, workflows)
         r = subprocess.run([sys.executable, os.path.join(S, "ci-wait.py"), self.repo, "abc1234def", *extra],
                            capture_output=True, text=True, env=env)
         self.seen = json.load(open(env["FAKE_GH_STATE"]))["seen"]
         return r.returncode, r.stdout.strip()
 
-    def fake_env(self, replies, gh=True):
+    def fake_env(self, replies, gh=True, workflows=None):
         bin_ = os.path.join(self.tmp, "bin" if gh else "bin-empty")
         os.makedirs(bin_, exist_ok=True)
         state = os.path.join(self.tmp, "gh.json")
         with open(state, "w") as f:
-            json.dump({"replies": replies, "seen": []}, f)
+            json.dump(dict({"replies": replies, "seen": []}, **({"workflows": workflows} if workflows is not None else {})), f)
         if gh:
             path = os.path.join(bin_, "gh")
             with open(path, "w") as f:
@@ -66,12 +69,9 @@ class CIWait(Base):
         self.assertIn("--commit", self.seen[0])
 
     def test_a_short_hash_is_asked_for_in_full(self):
-        subprocess.run(["git", "-C", self.repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q",
-                        "--allow-empty", "-m", "x"], check=True)
-        full = subprocess.run(["git", "-C", self.repo, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-        r = subprocess.run([sys.executable, os.path.join(S, "ci-wait.py"), self.repo, full[:7]],
-                           capture_output=True, text=True, env=self.fake_env([[run("test")]]))
-        self.assertEqual(r.stdout.strip(), f"ci {full[:7]}: green — 1 run")
+        full = self.commit_with_workflows({"ci.yml": "name: CI\non: push\n"})
+        flows = [{"name": "CI", "state": "active", "path": ".github/workflows/ci.yml"}]
+        self.assertEqual(self.wait_on(full[:7], [[run("CI")]], flows), (0, f"ci {full[:7]}: green — 1 run"))
         seen = json.load(open(os.path.join(self.tmp, "gh.json")))["seen"]
         self.assertEqual(seen[0][seen[0].index("--commit") + 1], full)
 
@@ -90,6 +90,53 @@ class CIWait(Base):
         self.assertEqual(self.wait(["To get started with GitHub CLI, please run:  gh auth login"]),
                          (0, "ci none: gh: To get started with GitHub CLI, please run:  gh auth login"))
         self.assertEqual(self.wait([[]], gh=False), (0, "ci none: gh not installed"))
+
+    def test_ci_switched_off_answers_at_once(self):
+        off = [{"name": "CI", "state": "disabled_manually", "path": ".github/workflows/ci.yml"},
+               {"name": "Release", "state": "disabled_inactivity", "path": ".github/workflows/release.yml"}]
+        self.assertEqual(self.wait([[run("test", "in_progress", None)]], workflows=off),
+                         (0, "ci none: no active workflow runs on a push or PR (off: CI, Release)"))
+        self.assertEqual(self.seen, [])  # no run was waited for
+        self.assertEqual(self.wait([[run("test")]], workflows=[]), (0, "ci none: the repo has no CI workflows"))
+
+    def commit_with_workflows(self, files):
+        """A commit holding these workflow files; its full hash."""
+        for name, text in files.items():
+            path = os.path.join(self.repo, ".github", "workflows", name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write(text)
+        git = ["git", "-C", self.repo, "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(git + ["add", "-A"], check=True)
+        subprocess.run(git + ["commit", "-q", "-m", "wf"], check=True)
+        return subprocess.run(git + ["rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+
+    def wait_on(self, sha, replies, workflows):
+        env = self.fake_env(replies, True, workflows)
+        r = subprocess.run([sys.executable, os.path.join(S, "ci-wait.py"), self.repo, sha],
+                           capture_output=True, text=True, env=env)
+        return r.returncode, r.stdout.strip()
+
+    def test_only_workflows_a_push_starts_are_waited_for(self):
+        sha = self.commit_with_workflows({
+            "manual.yml": "name: Manual\non:\n  workflow_dispatch:\n",
+            "nightly.yml": "name: Nightly\non: [schedule]\n",
+            "ci.yml": "name: CI\n'on':\n  pull_request:\n  push:\n    branches: [main]\n"})
+        flows = [{"name": "Manual", "state": "active", "path": ".github/workflows/manual.yml"},
+                 {"name": "Nightly", "state": "active", "path": ".github/workflows/nightly.yml"},
+                 {"name": "Gone", "state": "active", "path": ".github/workflows/gone.yml"},  # not in this commit
+                 {"name": "Dependabot", "state": "active", "path": "dynamic/dependabot/updates"},
+                 {"name": "CI", "state": "disabled_manually", "path": ".github/workflows/ci.yml"}]
+        self.assertEqual(self.wait_on(sha[:7], [[run("CI")]], flows),
+                         (0, "ci none: no active workflow runs on a push or PR (off: CI)"))
+        flows[-1]["state"] = "active"  # CI on: it runs on a PR, so it's waited for
+        self.assertEqual(self.wait_on(sha[:7], [[run("CI")]], flows), (0, f"ci {sha[:7]}: green — 1 run"))
+
+    def test_an_old_run_of_a_workflow_now_off_doesnt_count(self):
+        flows = [{"name": "CI", "state": "active", "path": ".github/workflows/ci.yml"},
+                 {"name": "Deploy", "state": "disabled_manually", "path": ".github/workflows/deploy.yml"}]
+        self.assertEqual(self.wait([[run("CI"), run("Deploy", conclusion="cancelled")]], workflows=flows),
+                         (0, "ci abc1234de: green — 1 run"))
 
     def test_pending_after_the_timeout(self):
         code, out = self.wait([[run("test", "in_progress", None)]], "--timeout", "0")

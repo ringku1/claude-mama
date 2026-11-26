@@ -152,6 +152,42 @@ HUNT_CAP = {"quick": 1, "standard": 1, "full": 2}
 CI = re.compile(r"^E\d+ \S+ ci (?:\S+: )?(green|red|pending|none)\b(.*)$", re.M)
 CI_RED_OK = re.compile(r"^D\d+ \S+ .*ci: deliver with red CI.*tag: user", re.M)
 BRANCH_DONE = re.compile(r"^E\d+ \S+ branch (?:deleted|kept)\b", re.M)
+RAN = re.compile(r"\bran (\d{1,2}):(\d\d)(?:\s*[\u2013-]\s*(\d{1,2}):(\d\d))?")
+HUNT_DECISION = re.compile(r"^D\d+ \S+ (?:hunt: extra round|.*deliver with known issues).*tag: user", re.M)
+
+
+def line_clock(log, start=None):
+    """A sort key for a matched log line: when it happened, then where it was written. A line written
+    up late that says when its work ran (`E hunt 2: … (ran 10:51–10:55)`) sorts at that time — its
+    start, or with end=True its end — so the order checks below follow what happened, not when it was
+    typed. Times are to the minute, so a tie with a line logged that minute goes the way the ran time
+    claims: its start sorts after that minute's lines (an OK logged at 10:57 came before a round that
+    ran 10:57), its end before them (a push at 11:14 came after a round that ran until 11:14).
+    Undated logs keep plain file order."""
+    dts = {(k, n): dt for dt, k, n, _ in _timeline(log, start)}
+
+    def key(m, end=False):
+        idm = re.match(r"([EDFQ])(\d+) ", m.group(0))
+        dt = dts.get((idm.group(1), int(idm.group(2)))) if idm else None
+        if dt is None:
+            return (datetime.datetime.min, m.start())
+        r = RAN.search(m.group(0))
+        if not r:
+            return (dt, m.start())
+        h, mi = (r.group(3), r.group(4)) if end and r.group(3) else (r.group(1), r.group(2))
+        try:
+            t = datetime.datetime.combine(dt.date(), datetime.time(int(h), int(mi)))
+        except ValueError:
+            return (dt, m.start())
+        return (t - datetime.timedelta(days=1) if t > dt else t, -1 if end else float("inf"))
+    return key
+
+
+def hunt_decided(log, k, start=None):
+    """The user's hunt decision (an extra round, or deliver with known issues) came after round k ended."""
+    key = line_clock(log, start)
+    ends = [key(m, end=True) for m in HUNT.finditer(log) if m.group(1) == str(k)]
+    return bool(ends) and any(key(d) >= max(ends) for d in HUNT_DECISION.finditer(log))
 
 
 def tier_of(head):
@@ -163,13 +199,14 @@ def tier_of(head):
     return "quick" if head.get("mode") == "quick" else "full"
 
 
-def hunt_problems(log, head, tier):
+def hunt_problems(log, head, tier, start=None):
     """Code goals close only after a bug hunt (rules/loop.md → Bug hunt): each round names its
     method (`/code-review …`; round 1 high on a full or standard goal, low will do after it and on
     a quick goal); rounds past the tier's cap (HUNT_CAP) each follow a `D hunt: extra round …
     (tag: user)` logged since the round before; the last round has 0 real bugs (trade-offs aren't
     real), or the user chose to deliver with known issues after it (quick goals skip this); and the
-    last push comes after the last hunt, so what was delivered was hunted.
+    last push comes after the last hunt, so what was delivered was hunted. Order is by when things
+    happened (line_clock): a round written up late with its `(ran HH:MM–HH:MM)` counts at that time.
     `E hunt none: <why>` when no code changed."""
     if head.get("type") not in ("build", "fix", "mixed"):
         return []
@@ -189,19 +226,21 @@ def hunt_problems(log, head, tier):
     if light and not quick:
         out.append(f"hunt round 1 used a light /code-review — a {tier} goal's first round is "
                    "`/code-review high` (later rounds and quick goals may use low)")
-    cap, prev, seen = HUNT_CAP[tier], 0, set()
+    key = line_clock(log, start)
+    extras = [key(m) for m in EXTRA.finditer(log)]
+    cap, prev, seen = HUNT_CAP[tier], None, set()
     for h in rounds:  # each round once, by its first line: a round may be logged twice (found, then fixed)
         if h.group(1) in seen:
             continue
         seen.add(h.group(1))
-        if int(h.group(1)) > cap and not EXTRA.search(log, prev, h.start()):
+        if int(h.group(1)) > cap and not any((prev is None or prev <= e) and e <= key(h) for e in extras):
             out.append(f"round {h.group(1)} is past the {tier} cap of {cap} without the user's OK — ask: deliver "
                        "with known issues / one more low round, and log `D hunt: extra round … (tag: user)` "
                        "before running it")
-        prev = h.start()
+        prev = key(h, end=True)
     last = hunts[-1]
-    pushes = list(PUSH.finditer(log))
-    if pushes and pushes[-1].start() < last.start() and last.group(1) != "none":
+    pushes = [key(p) for p in PUSH.finditer(log)]
+    if pushes and max(pushes) < key(last, end=True) and last.group(1) != "none":
         out.append("the last push came before the last hunt, so what was delivered wasn't hunted — the hunt "
                    "goes before delivery; once it's clean, push again and log `E pushed …`")
     if quick or last.group(1) == "none":
@@ -209,7 +248,7 @@ def hunt_problems(log, head, tier):
     m = re.search(r"(\d+) real", last.group(2))
     if m is None:
         return out + [f"hunt line has no real-bug count: {last.group(0)!r} — log `E hunt <k>: <n> found, <r> real, <x> fixed`"]
-    if int(m.group(1)) and not DELIVER.search(log, last.end()):
+    if int(m.group(1)) and not any(key(d) >= key(last, end=True) for d in DELIVER.finditer(log)):
         out.append(f"the last bug hunt (round {last.group(1)}) found {m.group(1)} real bug(s) — fix them; then hunt "
                    "again if under the cap, or ask the user: deliver with known issues "
                    "(`D hunt: deliver with known issues … (tag: user)`) / one more low round "
@@ -354,10 +393,35 @@ def hunt_rounds(log):
     return out
 
 
+def hunt_counts(log):
+    """(rounds, real bugs, findings, rounds with real bugs) over the distinct rounds, each by its last
+    line — a round logged twice (found, then fixed) counts once."""
+    last = {h.group(1): h.group(2) for h in HUNT.finditer(log) if h.group(1) != "none"}
+
+    def total(word):
+        return sum(int(m.group(1)) for text in last.values() for m in [re.search(rf"(\d+) {word}", text)] if m)
+    fixed = sum(1 for text in last.values() for m in [re.search(r"(\d+) real", text)] if m and int(m.group(1)))
+    return len(last), total("real"), total("found"), fixed
+
+
 def hunt_summary(log):
-    rounds = [h for h in HUNT.finditer(log) if h.group(1) != "none"]
-    real = sum(int(m.group(1)) for h in rounds for m in [re.search(r"(\d+) real", h.group(2))] if m)
-    return f"hunt rounds {len(rounds)} (real bugs {real})"
+    rounds, real = hunt_counts(log)[:2]
+    return f"hunt rounds {rounds} (real bugs {real})"
+
+
+METRIC_FIELDS = ("steps", "questions", "changed plan", "fix rounds", "hunt rounds", "real bugs",
+                 "checker findings", "compactions", "wrong assumptions", "reversed decisions")
+
+
+def metrics_problems(lessons, slug):
+    """The slug's latest lessons metrics line carries counts, not `?` or words, so goals compare."""
+    lines = re.findall(rf"^- ?\d{{4}}-\d\d-\d\d {re.escape(slug)} \S+ \|.*$", lessons, re.M)
+    if not lines:
+        return []
+    bad = [f"{f}: {m.group(1)}" for f in METRIC_FIELDS
+           for m in [re.search(rf"\b{f}:? ([^|()\s]+)", lines[-1])] if m and not m.group(1).isdigit()]
+    return [f"the lessons.md metrics line for {slug} has non-numbers ({', '.join(bad)}) — write counts "
+            "(0 when none) so goals compare"] if bad else []
 
 
 def spend_deadline():
@@ -446,12 +510,13 @@ def main():
         missing.append(f"no metrics line for {slug} in lessons.md (draft below)")
 
     started = head.get("started", "")
-    patterns_p = os.path.expanduser("~/.claude/mama/patterns.md")
+    mtimes = [os.path.getmtime(p) for p in (os.path.expanduser("~/.claude/mama/patterns.md"),
+                                             os.path.join(store, "patterns.md")) if os.path.exists(p)]
     try:
         start_ts = datetime.datetime.strptime(started, "%Y-%m-%d %H:%M").timestamp()
-        if not quick and os.path.getmtime(patterns_p) < start_ts:
+        if not quick and mtimes and max(mtimes) < start_ts:
             missing.append("patterns.md not updated during this goal (choices, size, real time/tokens)")
-    except (ValueError, OSError):
+    except ValueError:
         pass
 
     profile_p = os.path.join(store, "profile.md")
@@ -470,7 +535,7 @@ def main():
         missing.append("overview.md has no ## Final report (what was done, how verified, decisions, follow-ups)")
     missing += overview_problems(ov, goal)
     missing += commit_problems(goal, head)
-    missing += hunt_problems(log, head, tier)
+    missing += hunt_problems(log, head, tier, start)
     missing += heartbeat_problems(goal, log, start)
     missing += ci_problems(log, head)
     missing += branch_problems(goal, head, log)
@@ -487,6 +552,7 @@ def main():
     if not quick and not os.path.exists(profile_p):
         missing.append("no profile.md in the store — create it from templates/profile.md (research goals too)")
 
+    missing += metrics_problems(lessons, slug)
     ml = claimed_tokens(lessons, slug)
     if measured and ml:
         claimed = float(ml[0]) * (1000 if ml[1] == "M" else 1)
@@ -498,6 +564,8 @@ def main():
     rows = [(s[0], s[si["deps"]], s[si["est"]], s[si["status"]]) for s in live]
     est, est_sum = estimate.critical_path(rows), estimate.total(rows)
     att = sum(int(s[si["att"]] or 0) for s in live if s[si["att"]].isdigit())
+    # fix rounds: a step sent back to fixing (att), and each hunt round whose real bugs had to be fixed
+    fixes = hunt_counts(log)[3]
     budget = head.get("budget", "?")
     size = budget.split("/")[-1].strip() if "/" in budget else "?"
     approved = head.get("approved", "—")
@@ -511,9 +579,9 @@ def main():
                         if unverified else "")
     line = (f"- {datetime.date.today()} {slug} {head.get('type', '?')} | steps {len(live)} | "
             f"time est {est}m critical path (sum {est_sum}m) / actual {mins} | tokens est {size} / ~{spent} | "
-            f"questions {questions} (changed plan: ?) | fix rounds {att} | {hunt_summary(log)} | "
+            f"questions {questions} (changed plan: ?) | fix rounds {att + fixes} | {hunt_summary(log)} | "
             f"{unverified_field}"
-            f"checker findings ? | compactions {compactions} | "
+            f"checker findings {hunt_counts(log)[2]} | compactions {compactions} | "
             f"wrong assumptions ? | reversed decisions {reversed_}")
 
     for m in missing:
