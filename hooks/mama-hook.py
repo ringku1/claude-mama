@@ -24,9 +24,9 @@ no goal — the hooks never read transcripts to guess ownership.
                 is `running` at ≥70% of its budget ceiling (first, while the ceiling is under the approved
                 size × the header's `auto-raise: <f>x`, the hook raises it there itself, logs
                 `D budget auto-raised to <size> (tag: auto)` and doesn't block; then autonomous: raise it
-                within 2× and go on; otherwise ask: continue / cut scope / stop); is a quick goal past 300k
-                tokens or 30 active minutes with no `D … quick …` answer yet (offer a full goal); has a
-                bug-hunt round at or past its tier's cap (quick/standard 1, full 2, plus one per
+                within 2× and go on; otherwise ask: continue / cut scope / stop); is a quick goal past its
+                settings' quick_tokens or quick_minutes with no `D … quick …` answer yet (offer a full goal); has a
+                bug-hunt round at or past its tier's cap (settings hunt_rounds_<tier>, plus one per
                 `D hunt: extra round`) with real bugs and no `D hunt: …` / `… deliver with known issues …`
                 decision after it (ask: deliver with known issues / one more low round);
                 is `running` without a final `wait`/`dispatch` log line; reached a milestone after
