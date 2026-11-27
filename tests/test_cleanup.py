@@ -1,0 +1,167 @@
+"""cleanup.py (`/mama done`): a closed goal's worktrees, branches and folder are cleaned up, and only
+work that is safe elsewhere is deleted. Run: python3 tests/test_cleanup.py"""
+import os
+import re
+import subprocess
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from helpers import Base  # noqa: E402
+
+FAKE_GH = """#!{py}
+print("OPEN 7")
+"""
+
+
+class Cleanup(Base):
+    def setUp(self):
+        super().setUp()
+        self.origin = os.path.join(self.tmp, "origin.git")
+        subprocess.run(["git", "init", "-q", "--bare", self.origin], check=True)
+        self.git("checkout", "-q", "-b", "main")
+        self.commit(self.repo, "readme")
+        self.git("remote", "add", "origin", self.origin)
+        self.git("push", "-q", "-u", "origin", "main")
+        self.git("remote", "set-head", "origin", "main")
+
+    def git(self, *args, cwd=None, ok=True):
+        r = subprocess.run(["git", "-C", cwd or self.repo, "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                           capture_output=True, text=True)
+        if ok:
+            self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def commit(self, where, name):
+        with open(os.path.join(where, name), "w") as f:
+            f.write(name)
+        self.git("add", name, cwd=where)
+        self.git("commit", "-q", "-m", name, cwd=where)
+
+    def worktree(self, name, branch, push=True):
+        path = os.path.join(self.repo, ".claude", "worktrees", name)
+        self.git("worktree", "add", "-q", path, "-b", branch)
+        self.commit(path, name)
+        if push:
+            self.git("push", "-q", "-u", "origin", branch, cwd=path)
+        return path
+
+    def goal(self, slug="demo", status="done", branch="—", worktree="—"):
+        g = self.new_goal(slug)
+        p = self.plan(g)
+        s = self.read(p).replace("status: planning", f"status: {status}")
+        s = re.sub(r"(?m)^(base: )[^|\n]*", r"\g<1>main ", s)
+        s = re.sub(r"branch: [^|\n]*", lambda m: f"branch: {branch} ", s, count=1)
+        s = re.sub(r"worktree: [^|\n]*", lambda m: f"worktree: {worktree} ", s, count=1)
+        open(p, "w", encoding="utf-8").write(s)
+        return g
+
+    def clean(self, slug="demo", *extra, ok=True, env=None):
+        r = subprocess.run([sys.executable, os.path.join(self.skill_scripts(), "cleanup.py"), self.store, slug, *extra],
+                           capture_output=True, text=True, env=env or self.env())
+        (self.assertEqual if ok else self.assertNotEqual)(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+        return r.stdout
+
+    def skill_scripts(self):
+        from helpers import S
+        return S
+
+    def on_origin(self, branch):
+        return bool(self.git("ls-remote", "--heads", "origin", branch))
+
+    def local(self, branch):
+        return bool(self.git("branch", "--list", branch))
+
+    def test_an_open_goal_is_refused(self):
+        self.goal(status="waiting")
+        out = self.clean(ok=False)
+        self.assertIn("REFUSED", out)
+        self.assertTrue(os.path.isdir(os.path.join(self.store, "demo")))
+
+    def test_a_merged_goal_is_cleaned_and_archived(self):
+        wt = self.worktree("mama-demo", "feat/x")
+        self.goal(branch="feat/x", worktree=".claude/worktrees/mama-demo")
+        self.git("merge", "-q", "feat/x")
+        self.git("push", "-q", "origin", "main")
+        out = self.clean()
+        self.assertFalse(os.path.exists(wt))
+        self.assertFalse(self.local("feat/x"))
+        self.assertFalse(self.on_origin("feat/x"))
+        self.assertIn("delete branch feat/x on origin (merged)", out)
+        archived = os.path.join(self.store, ".archive", "demo")
+        self.assertFalse(os.path.exists(os.path.join(self.store, "demo")))
+        self.assertTrue(os.path.isfile(os.path.join(archived, "plan.md")))
+        self.assertRegex(self.read(os.path.join(archived, "log.md")), r"(?m)^E\d+ \d\d:\d\d cleaned: 3 removed")
+        self.assertEqual([n for n in os.listdir(archived) if n.startswith(".")], [])
+        self.assertTrue(self.on_origin("main"))  # the base stays
+        self.assertNotIn("demo", self.run_s("list.py", self.store))
+
+    def test_unsafe_work_is_kept_and_a_rerun_finishes_it(self):
+        dirty = self.worktree("mama-demo-1", "fix/a")
+        with open(os.path.join(dirty, "mama-demo-1"), "a") as f:
+            f.write(" edited")
+        unpushed = self.worktree("mama-demo-2", "fix/b", push=False)
+        open_pr = self.worktree("mama-demo-3", "fix/c")
+        other = self.worktree("mama-demo-extra-1", "fix/other")  # goal demo-extra's, not demo's
+        self.goal("demo-extra", status="running")
+        self.goal(branch="per card: fix/qa-<n>")
+        out = self.clean()
+        self.assertTrue(os.path.isdir(dirty))
+        self.assertIn("1 uncommitted change(s)", out)
+        self.assertTrue(os.path.isdir(unpushed))
+        self.assertIn("1 commit(s) not on any remote", out)
+        self.assertFalse(os.path.exists(open_pr))
+        self.assertFalse(self.local("fix/c"))
+        self.assertTrue(self.on_origin("fix/c"))  # pushed, not merged: kept on origin
+        self.assertIn("kept branch fix/c on origin — not merged", out)
+        self.assertTrue(os.path.isdir(other))
+        self.assertTrue(os.path.isdir(os.path.join(self.store, ".archive", "demo")))
+        # the user commits and pushes the rest: a rerun cleans the archived goal in place
+        self.git("checkout", "-q", "--", ".", cwd=dirty)
+        self.git("push", "-q", "-u", "origin", "fix/b", cwd=unpushed)
+        out = self.clean()
+        self.assertFalse(os.path.exists(dirty))
+        self.assertFalse(os.path.exists(unpushed))
+        self.assertIn("goal folder at " + os.path.join(self.store, ".archive", "demo"), out)
+
+    def test_a_dry_run_changes_nothing(self):
+        wt = self.worktree("mama-demo", "feat/x")
+        self.goal(branch="feat/x")
+        out = self.clean("demo", "--dry-run")
+        self.assertIn("would remove worktree", out)
+        self.assertIn("would delete local branch feat/x", out)
+        self.assertTrue(os.path.isdir(wt))
+        self.assertTrue(self.local("feat/x"))
+        self.assertTrue(os.path.isdir(os.path.join(self.store, "demo")))
+
+    def test_the_base_and_named_branches_in_other_places(self):
+        self.goal(branch="main")
+        side = self.worktree("side", "fix/side")  # not named after the goal: only cleaned when passed
+        self.git("worktree", "remove", side)
+        out = self.clean("demo", "--branch", "fix/side")
+        self.assertIn("kept branch main — the base or default branch", out)
+        self.assertTrue(self.local("main"))
+        self.assertFalse(self.local("fix/side"))
+
+    @unittest.skipIf(os.name == "nt", "the fake gh is a shebang script")
+    def test_an_open_pr_keeps_its_branch_on_origin(self):
+        self.worktree("mama-demo", "feat/x")
+        self.goal(branch="feat/x")
+        self.git("merge", "-q", "feat/x")
+        self.git("push", "-q", "origin", "main")
+        bin_ = os.path.join(self.tmp, "bin")
+        os.makedirs(bin_)
+        gh = os.path.join(bin_, "gh")
+        with open(gh, "w") as f:
+            f.write(FAKE_GH.format(py=sys.executable))
+        os.chmod(gh, 0o755)
+        env = self.env()
+        env["PATH"] = bin_ + os.pathsep + env.get("PATH", "")
+        out = self.clean(env=env)
+        self.assertIn("kept branch feat/x on origin — PR #7 open", out)
+        self.assertTrue(self.on_origin("feat/x"))
+
+
+if __name__ == "__main__":
+    unittest.main()

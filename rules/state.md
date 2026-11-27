@@ -40,6 +40,8 @@ Waiting time is logged so estimates use active time: `plan-set --header status=w
   - is `done` while the close check fails.
 
   It blocks when a problem appears or the list changes, never twice on an identical list. Hook failures never block; they go to `~/.claude/mama/hook-errors.log`. Each Stop on an open goal writes `<goal>/.heartbeat` (time + spend).
+  When a turn of an open goal ran on a model other than Opus (`MAMA_SUPERVISOR` overrides it), it tells the user once per session and model to type `/model opus`.
+- `cleanup.py` (`/mama done`): refuses a goal that isn't done or aborted; deletes only work that is safe elsewhere (`rules/delivery.md` → Done).
 
 ## Learning the user
 

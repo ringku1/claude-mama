@@ -1,9 +1,9 @@
 ---
 name: mama
-description: Personal goal-based work loop. Runs only when the user types /mama. Takes any input (text, file, md, Trello card, PR/issue, "research feature X"), researches, asks questions that pin down what the user expects and confirms them as concrete examples, plans, then loops dev → test → fix with as many parallel agents as the work allows, and hunts for bugs (rounds capped by the goal's tier), tracking everything in files. Subcommands: quick, issue, status, ask, test, doc, fix, change, pause, abort, list, resume.
+description: Personal goal-based work loop. Runs only when the user types /mama. Takes any input (text, file, md, Trello card, PR/issue, "research feature X"), researches, asks questions that pin down what the user expects and confirms them as concrete examples, plans, then loops dev → test → fix with as many parallel agents as the work allows, and hunts for bugs (rounds capped by the goal's tier), tracking everything in files. Subcommands: quick, issue, done, status, ask, test, doc, fix, change, pause, abort, list, resume.
 disable-model-invocation: true
 model: opus
-argument-hint: "<goal | quick <task> | issue <card|issue|PR|text> | status | ask [slug] <question> | test [slug] [what] | doc [slug] | fix [slug] [what] | change [slug] <what> | pause | abort | list | resume <slug>>"
+argument-hint: "<goal | quick <task> | issue <card|issue|PR|text> | done [slug|all] | status | ask [slug] <question> | test [slug] [what] | doc [slug] | fix [slug] [what] | change [slug] <what> | pause | abort | list | resume <slug>>"
 ---
 
 # mama
@@ -38,6 +38,7 @@ Parse `$ARGUMENTS`:
 | `fix [<slug>] [<what>]` | Fix what a goal found (a test run, review or research) as a new `fix` goal — read `rules/changes.md` → "Fix goal". |
 | `change [<slug>] <what>` (or "change the plan: …" mid-run) | Add, alter or drop a goal's scope, tests or deliverables — read `rules/changes.md` → "Running a change". No slug: this session's goal; none or several open → list them and ask. |
 | "go" / "continue" at a checkpoint | Set goal status `running` with `plan-set.py` (it logs `E resume` itself), continue the loop. |
+| `done [<slug> or all]` | The user accepts finished work: close it if open, then clean up — read `rules/delivery.md` → Done. |
 | `pause` | Record state, set status `paused`, stop. |
 | `abort` | Record state, set status `aborted`, clean up what the run created (`rules/delivery.md` Close §3), stop. Keep tracking files. |
 | `list` | Run `scripts/list.py <store>` and show its output. |
@@ -94,7 +95,7 @@ Read `rules/delivery.md`. Merge latest base, push, wait for CI (`scripts/ci-wait
 Research picks one (`rules/research.md` → Pick the tier): database/migration, security/permissions or 3+ modules → **full**; under ~30 min in one area → **quick**; else **standard**. Old goals without `tier:` are full (`mode: quick` → quick).
 - **full**: everything in this flow; hunt cap 2.
 - **standard**: ≥1 research lens, one question batch, playback, `E db` line, full approval guards; hunt cap 1.
-- **quick**: `new-goal.py … --quick` presets mode; the overview is 3 lines (task, status, done means / result). Skip research agents, `profile.md`, `lessons.md` and patterns bookkeeping — the close check doesn't ask for them. Ask first only base branch, PR choice if code changes, and a one-line playback ("You'll get: …", `rules/questions.md` → Playback); then show 1-3 one-line steps for approval. Same loop, commit and push rules; one bug-hunt round (`/code-review low`) on a code change, before the push. A database change makes it full: offer that before planning. Past 300k tokens or 30 active minutes the Stop hook flags it: offer to continue as a full goal (set `mode` and `tier`; the close check then asks for everything).
+- **quick**: `new-goal.py … --quick` presets mode; the overview is 3 lines (task, status, done means / result). Skip research agents, `profile.md`, `lessons.md` and patterns bookkeeping — the close check doesn't ask for them. Ask first only base branch, PR choice if code changes, and a one-line playback ("You'll get: …", `rules/questions.md` → Playback); then show 1-3 one-line steps for approval. Same loop, commit and push rules; one bug-hunt round (`/code-review low`) on a code change, before the push. A database change makes it full: offer that before planning. Past 300k tokens or 30 active minutes the Stop hook flags it and says what to offer.
 
 ## Re-entry (resume, after compaction, new session)
 

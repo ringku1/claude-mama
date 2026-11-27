@@ -68,3 +68,23 @@ Your delivery ends at the push (and PR): close the goal then, in the same turn. 
 3. Clean up only what this run created: step worktrees, temp files, processes it started. Goal worktree: branch pushed and tree clean → `git worktree remove` (branch stays); else keep it and say where. Never stop the user's servers or containers. After `git -C <main checkout> fetch --prune origin`: a branch this goal created that is already merged into its base (fast-forwarded, or its PR merged) → delete it on origin and locally, log `E branch deleted <branch>`; a branch it only continued → `E branch kept: <why>`. The close check flags a merged branch still there.
 4. Run `bash ${CLAUDE_SKILL_DIR}/scripts/py ${CLAUDE_SKILL_DIR}/scripts/close-check.py <store>/<slug>`. It lists what's missing (criteria evidence, step times, Trello line, metrics line, patterns update) and prints a prefilled metrics line: paste into `lessons.md`, fill the `?` fields. Status `done` only when it prints OK.
 5. Tell the user briefly: done, branch, PR status, overview location.
+
+## Done (`/mama done`)
+
+The user says the work is finished: clean up what it left behind. Typing the command is the go-ahead.
+
+1. **Which goals:**
+   - a slug → that goal;
+   - `all` → every goal that `scripts/list.py` shows as done or aborted;
+   - nothing → this session's goal, or else list the closed goals and ask which (multiSelect).
+2. **An open goal** is closed first (Close, above). If steps are left, ask: finish them / abort (`status=aborted`) and clean. Another session's running goal only when the user named it.
+3. **Find what's outside the obvious.** The script finds the goal's own worktrees (`mama-<slug>`, `-<n>` per card, `.S<n>` per step) and the header's one `branch:`. Pass the rest from `log.md` and the header: `--branch <name>` per card branch (`E pushed`, `E pr`, `branch kept` lines), `--branch <repo>:<name>` and `--worktree <path>` for another repo.
+4. **Run** `scripts/cleanup.py <store> <slug> [--worktree …] [--branch …]` per goal. Several goals: run each with `--dry-run` first, show the lines, and ask once: clean (recommended) / pick some / cancel. What the script does:
+   - removes worktrees that are clean and pushed (never forced);
+   - deletes local branches whose commits are all on a remote;
+   - deletes a branch on origin only once it's merged, never while its PR is open;
+   - never touches the base or default branch, or one that's checked out;
+   - keeps anything with uncommitted or unpushed work, and says why;
+   - logs `E cleaned: …`, then moves the folder to `<store>/.archive/<slug>/` without its caches.
+5. **Tell the user** in a few lines: what was removed, and what was kept with why and what they decide. `lessons.md` keeps every goal's metrics, so estimates don't need the folder. `ask`, `doc` and `fix` read an archived goal from `.archive/<slug>/`. `change` moves it back first, and reruns of `/mama done <slug>` clean it in place.
+
