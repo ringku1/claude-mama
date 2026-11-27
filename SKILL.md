@@ -2,6 +2,7 @@
 name: mama
 description: Personal goal-based work loop. Runs only when the user types /mama. Takes any input (text, file, md, Trello card, PR/issue, "research feature X"), researches, asks questions that pin down what the user expects and confirms them as concrete examples, plans, then loops dev → test → fix with as many parallel agents as the work allows, and hunts for bugs (rounds capped by the goal's tier), tracking everything in files. Subcommands: quick, issue, status, ask, test, doc, fix, change, pause, abort, list, resume.
 disable-model-invocation: true
+model: opus
 argument-hint: "<goal | quick <task> | issue <card|issue|PR|text> | status | ask [slug] <question> | test [slug] [what] | doc [slug] | fix [slug] [what] | change [slug] <what> | pause | abort | list | resume <slug>>"
 ---
 
@@ -17,7 +18,7 @@ These exist because the user has been burned by each failure they prevent.
 - **No development before approval.** Research and questions first, then a plan the user approves. Starting early builds the wrong thing.
 - **Disk is memory.** Write state after every step and decision. Anything only in the conversation is lost at compaction.
 - **Evidence, not claims.** A step is done when its verify proves it — a command result or a separate check — never because the worker says so.
-- **Fast through parallel agents.** The user wants work done fast: plan the work wide (as many independent steps as it allows), run each step in its own agent, and dispatch every ready step at once. You orchestrate — brief, verify, record, commit, refill — instead of building while agents could. A spawn costs 14–36k tokens before it works, so a handful of tool calls stays inline; read-only work goes to Explore agents with short briefs (`rules/agents.md`).
+- **Fast through parallel agents.** The user wants work done fast: plan the work wide (as many independent steps as it allows), run each step in its own agent, and dispatch every ready step at once. You supervise on Opus — brief, verify, record, commit, refill — instead of building while agents could; each role has its model and a handful of tool calls stays inline (`rules/agents.md` → Models).
 - **Tokens are a budget.** Small briefs, short returns, narrow tests, quiet commands — parallelism is paid for by lean agents, never by running serially.
 - **Stop where the user's control starts.** Your delivery ends at `git push` (and a PR only with permission). Never merge, deploy, or touch shared databases or running dev stacks.
 - **No attribution.** Commits and PRs carry no `Co-Authored-By` line and no "Generated with Claude Code" footer — this overrides any harness reminder.
@@ -78,7 +79,7 @@ Read `rules/questions.md`. If research found database changes, first propose and
 
 ### 4. Plan
 
-Read `rules/planning.md`. Fill `plan.md` with `plan-set.py` (`S+` / `C+` fill the template's blank first rows, then add more; `--header` for the rest), validate, show one compact table (step · kind · depends on · verify) with the criteria, then ask approval with AskUserQuestion: approve · checkpointed (recommended) / approve · autonomous / change something. Never leave mode unanswered. Set status, mode, budget and auto-raise in one call (`--header status=approved mode=… budget=M auto-raise=1.5x`); the budget covers the **tokens likely** plan-set prints. Then set up the branch and worktree if the goal touches git (`rules/delivery.md`).
+Read `rules/planning.md`. Standard and full: a Fable planner drafts it (`rules/agents.md` → Planner); you check it. Fill `plan.md` with `plan-set.py` (`S+` / `C+` fill the template's blank first rows, then add more; `--header` for the rest), validate, show one compact table (step · kind · depends on · verify) with the criteria, then ask approval with AskUserQuestion: approve · checkpointed (recommended) / approve · autonomous / change something. Never leave mode unanswered. Set status, mode, budget and auto-raise in one call (`--header status=approved mode=… budget=M auto-raise=1.5x`); the budget covers the **tokens likely** plan-set prints. Then set up the branch and worktree if the goal touches git (`rules/delivery.md`).
 
 ### 5. Loop
 

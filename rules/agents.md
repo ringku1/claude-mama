@@ -1,8 +1,32 @@
 # Agents and resources
 
-## Model
+## Models
 
-Set `model: "opus"`, `effort: "medium"` on every spawn unless the user's own instructions say otherwise. Save tokens with the rules below, never with cheaper models.
+Each role has one model. The user's own instructions win over this table.
+
+| Role | Model | Who |
+| --- | --- | --- |
+| Supervision | Opus | You, the main thread: research synthesis, questions, dispatch, verify, record, commit, deliver. `/mama` turns run on Opus (`SKILL.md` frontmatter). A later turn on another model gets a Stop-hook note telling the user to type `/model opus`. |
+| Planning | Fable | One planner agent drafts the plan of a standard or full goal, or of a change that adds 3+ steps (Planner, below). |
+| Code writing | Sonnet | Agents for `build` and `fix` steps, fix rounds, test-writing agents, and the hunt's fixes. |
+| Operation | Opus | Research lenses, `research`, `document`, `decide` and `release` step agents, checkers and test agents that check without fixing, the expectations check, re-verifying findings, and doc lenses and the doc page. |
+
+Every spawn sets `model` from this table and `effort: "medium"`. Read-only agents also set `subagent_type: Explore`. Your own small work stays with you, whatever its role: a tiny step, a trivial fix, a quick goal's 1-3 steps. A spawn costs 14–36k tokens before it works, more than that work.
+
+## Planner
+
+After the playback is confirmed, spawn one planner in the foreground: `subagent_type: Plan`, `model: "fable"`, `effort: "medium"`. Brief, ≤ ~150 words:
+
+```
+Goal (1 line) · tier · repo/worktree: <absolute path> (read-only)
+Read: <skill dir>/rules/planning.md (Steps; Validate before showing),
+<goal>/log.md (D, F, case:, playback lines), <store>/profile.md (verify commands).
+Return only: criteria as `C+ "criterion=…" "proven by=…"` lines, then steps as
+`S+ kind=… "title=…" deps=… "owns=…" "verify=…" est=…` lines in id order, then ≤5 lines of
+risks or open questions. No prose.
+```
+
+Then check the draft against `rules/planning.md` → Validate before showing, fix what fails, and write it with `plan-set.py`. A small change asked at approval: make it yourself. A re-plan: brief the planner again with the change.
 
 ## When to spawn — parallel by default
 

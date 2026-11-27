@@ -167,7 +167,12 @@ It stops with nothing changed if `settings.json` isn't valid JSON, and refuses t
 
 ### Settings you may want to change
 
-- **Subagent model:** `model: opus`, `effort: medium`, set in `rules/agents.md`.
+- **Models by role:**
+  - supervision (the main thread) and operation (research, checks, reviews, docs): Opus;
+  - planning: Fable;
+  - code writing: Sonnet.
+
+  Every agent runs at `effort: medium`. The table is in `rules/agents.md`. `/mama` turns run on Opus through `model: opus` in `SKILL.md`. If a later turn runs on another model, the Stop hook tells you to type `/model opus`. To expect another model, set `MAMA_SUPERVISOR` (for example `fable`); set it empty to turn the note off.
 - **Agents at once:** up to 8 that build (fewer if CPU or memory is short) and 8 read-only, set in `scripts/resources.py`.
 - **Budgets:** S up to 300k tokens, M up to 1M, L a number with a unit you set (`L 800k`, `L 1.5M`). The references in `rules/planning.md` come from real runs on one project; yours are learned in `lessons.md`.
 

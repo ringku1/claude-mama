@@ -16,7 +16,7 @@ Worker → proof → output:
 ## Sizing: who does the work
 
 - **Tiny** (a handful of tool calls: one-line fix, rename, config value): main thread — an agent costs 14–36k tokens before it starts working; the verify command is the proof. Read your diff once before committing.
-- **Everything else**, mechanical included, gets its own agent, parallel with the other ready steps (`rules/agents.md`).
+- **Everything else**, mechanical included, gets its own agent, parallel with the other ready steps, on its role's model (`rules/agents.md` → Models).
 - **Judgement-heavy** (design choices, or a proof like "does this test cover the criterion?"): a dev agent builds; a separate test agent checks the tests really exercise the criterion, and can write them from the criterion while the build runs.
 
 ## Cycle

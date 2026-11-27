@@ -8,7 +8,7 @@ Keep finished work; never silently contradict an earlier decision.
 1. **Re-enter** the goal if this session isn't in it (SKILL.md → Re-entry). Never change another session's open goal unless the user named its slug.
 2. **Hold:** dispatch nothing new. Stop (TaskStop) a running agent whose step the change affects and set that step back to `todo`; others keep going.
 3. **Unclear request** → one AskUserQuestion batch (`rules/questions.md`), nothing more.
-4. **Draft the diff:** classify each part (goal / test / deliverable, below); list steps added, altered, obsolete; criteria added or changed; decisions to revisit; effect on time and budget size.
+4. **Draft the diff** (adding 3+ steps: the planner drafts them, `rules/agents.md` → Planner): classify each part (goal / test / deliverable, below); list steps added, altered, obsolete; criteria added or changed; decisions to revisit; effect on time and budget size.
 5. **Approve:** show the diff as one compact table (change · step · effect). Material (new area, bigger size, a done step reopened, a decision reversed) → AskUserQuestion: apply (recommended) / change something. Small → apply and say so in one line.
 6. **Apply** only with `plan-set.py`: new rows `S+` / `C+` (next id, verify required), altered rows `S3 key=…`, dropped work `status=obsolete "notes=dropped: <why>"`. Never delete rows or rewrite done steps. Size grew → `--header budget=M` (or `budget='L <n>k|M'`); measured spend is kept.
 7. **Record:** `log.py E "change: <what> — +S9,S10; S4 obsolete; D3 revisit"`, a `D` line (`tag: user`) per user choice, then `learn.py` or `E learn none`.

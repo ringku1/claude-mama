@@ -48,6 +48,10 @@ no goal — the hooks never read transcripts to guess ownership.
                 Every Stop on an open goal writes <goal>/.heartbeat (`<ISO time> <spend>k`, or `-` when the
                 measure was cut or failed). Loud guards: every caught error is appended to hook-errors.log, and
                 a spend measure that raises is itself a problem ("spend not measured: …").
+                Model note: on an open goal whose turn ran on a model other than the supervisor's (`opus`;
+                MAMA_SUPERVISOR overrides it, empty turns it off; the model of the transcript's last assistant
+                message), the user is told once per session and model to type `/model <supervisor>`: a
+                systemMessage, or a line in the block when there is one.
 """
 import time
 
@@ -72,6 +76,8 @@ UPDATE_STAMP = os.path.expanduser("~/.claude/mama/.update-check")
 UPDATE_EVERY = 24 * 3600
 CLOSE_CHECK_RESERVE = 1.0  # seconds of DEADLINE kept for the hook's own measure after the close check
 CLOSE_CHECK_SPEND_MARGIN = 1.5  # the close check's own spend read stops this long before its timeout
+SUPERVISOR = "opus"  # the main thread's model (rules/agents.md → Models)
+MODEL_TAIL = 262144  # bytes read from the transcript's end to find the turn's model
 MIN_WORK = 0.5  # seconds: less than this left before DEADLINE, a close check or a closed goal's measure is skipped
 EVENTS = {"stop": "Stop", "precompact": "PreCompact", "sessionstart": "SessionStart"}  # mode -> settings.json event
 
@@ -519,6 +525,51 @@ def heartbeat(g, spent):
         report("stop", e)
 
 
+def turn_model(transcript):
+    """The model of the transcript's last assistant message (read from its end), or None."""
+    try:
+        with open(transcript, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - MODEL_TAIL))
+            tail = f.read().decode("utf-8", "replace")
+    except (OSError, TypeError):
+        return None
+    for line in reversed(tail.splitlines()):
+        if '"assistant"' not in line or '"model"' not in line:
+            continue
+        try:
+            msg = json.loads(line).get("message") or {}
+        except (ValueError, AttributeError):
+            continue
+        model = msg.get("model") if isinstance(msg, dict) else None
+        if isinstance(model, str) and model and not model.startswith("<"):  # `<synthetic>` isn't a model
+            return model
+    return None
+
+
+def model_note(inp, g):
+    """A note for the user when this turn didn't run on the supervisor's model, once per session and model."""
+    want = os.environ.get("MAMA_SUPERVISOR", SUPERVISOR).strip().lower()
+    if not want or g["status"] not in OPEN:
+        return None
+    model = turn_model(inp.get("transcript_path") or "")
+    if not model or want in model.lower():
+        return None
+    seen, key = os.path.join(g["dir"], ".model-note"), f"{session_id(inp)} {model}"
+    try:
+        with open(seen, encoding="utf-8") as f:
+            if f.read().strip() == key:
+                return None
+    except OSError:
+        pass
+    try:
+        fileio.write_atomic(seen, key + "\n")
+    except OSError:
+        pass
+    return (f"mama: goal '{g['slug']}' is supervised by {want.capitalize()}, but this turn ran on {model}. "
+            f"Type /model {want} to switch.")
+
+
 def block_once(goal_dir, reason, problems, cut):
     """Print the block unless it repeats the last block for this goal word for word. A cut run's list is
     partial: it blocks only for a problem the last block didn't name, and then remembers the last block's
@@ -554,6 +605,11 @@ def stop(inp, g):
     if g["status"] not in OPEN and idle > 3600:
         return  # a goal closed earlier — don't nag about it in later, unrelated turns
     problems = []
+    try:
+        note = model_note(inp, g)
+    except Exception as e:
+        report("stop", e)
+        note = None
     # a done goal's close check first: it warms the spend cache, and the hook's own measure can't starve it
     close_out, close_partial = close_problems(g["plan"]) if g["status"] == "done" else ("", False)
     pct, spent = None, None
@@ -651,6 +707,8 @@ def stop(inp, g):
     elif close_out:
         problems.append("Status is done but the close checklist fails:\n" + close_out)
     cut = cut or close_partial  # a partial close check: its list may be short, as a cut run's
+    if note and problems:  # the block goes to the model, which passes it on: the user is the one to switch
+        problems.append(note + " Tell the user in one line.")
     if problems:
         block_once(g["dir"], f"mama goal '{g['slug']}':\n- " + "\n- ".join(problems), problems, cut)
     elif not cut:  # a cut run doesn't know the list is empty: the last block stays remembered
@@ -658,6 +716,8 @@ def stop(inp, g):
             os.remove(os.path.join(g["dir"], ".last-block"))
         except OSError:
             pass
+    if note and not problems:  # nothing for the model to do: shown to the user only
+        print(json.dumps({"systemMessage": note}), flush=True)
     if g["status"] not in OPEN:
         try:
             measure_budget(g["plan"], inp.get("transcript_path", ""), closed=True)

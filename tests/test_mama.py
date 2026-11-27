@@ -231,11 +231,14 @@ class WrittenSlugs(unittest.TestCase):
 
 
 class Hook(Base):
-    def hook(self, mode, sid="sess-a"):
+    def hook(self, mode, sid="sess-a", **extra):
         inp = {"cwd": self.repo, "session_id": sid,
                "transcript_path": os.path.join(self.home, ".claude", "projects", "p", f"{sid}.jsonl")}
+        env = self.env(None)
+        env.pop("MAMA_SUPERVISOR", None)
+        env.update(extra)
         r = subprocess.run([sys.executable, HOOK, mode], input=json.dumps(inp), capture_output=True,
-                           text=True, env=self.env(None))
+                           text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout
 
@@ -277,6 +280,48 @@ class Hook(Base):
         self.running_goal()
         out = json.loads(self.hook("sessionstart"))["hookSpecificOutput"]["additionalContext"]
         self.assertIn("This session's goal is 'demo'", out)
+
+    def turn_on(self, model, sid="sess-a"):
+        d = os.path.join(self.home, ".claude", "projects", "p")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, f"{sid}.jsonl"), "a") as f:
+            for m in (model, "<synthetic>"):  # a synthetic message after the turn's last real one is skipped
+                f.write(json.dumps({"type": "assistant", "timestamp": utc(NOW), "message": {
+                    "id": f"m-{m}-{time.time()}", "role": "assistant", "model": m, "content": [],
+                    "usage": {"input_tokens": 1}}}) + "\n")
+
+    def quiet_goal(self):
+        g = self.running_goal()
+        self.run_s("log.py", os.path.join(g, "log.md"), "E", "wait S1 agent")
+        os.utime(os.path.join(g, "overview.md"))
+        return g
+
+    def test_a_turn_off_the_supervisor_model_tells_the_user_once(self):
+        self.quiet_goal()
+        self.turn_on("claude-sonnet-5-5")
+        out = json.loads(self.hook("stop"))
+        self.assertNotIn("decision", out)  # nothing for the model to do: a note for the user only
+        self.assertIn("/model opus", out["systemMessage"])
+        self.assertIn("claude-sonnet-5-5", out["systemMessage"])
+        self.assertEqual(self.hook("stop"), "")  # once per session and model
+        self.turn_on("claude-fable-5-2")
+        self.assertIn("claude-fable-5-2", json.loads(self.hook("stop"))["systemMessage"])
+
+    def test_an_opus_turn_or_no_supervisor_gets_no_note(self):
+        self.quiet_goal()
+        self.turn_on("claude-opus-5-5")
+        self.assertEqual(self.hook("stop"), "")
+        self.turn_on("claude-sonnet-5-5")
+        self.assertEqual(self.hook("stop", MAMA_SUPERVISOR=""), "")
+        self.assertIn("/model fable", json.loads(self.hook("stop", MAMA_SUPERVISOR="fable"))["systemMessage"])
+
+    def test_the_model_note_rides_on_a_block(self):
+        self.running_goal()  # no wait line: the turn is blocked anyway
+        self.turn_on("claude-sonnet-5-5")
+        out = json.loads(self.hook("stop"))
+        self.assertEqual(out["decision"], "block")
+        self.assertIn("/model opus", out["reason"])
+        self.assertNotIn("systemMessage", out)
 
     def test_closed_goal_idle_is_silent(self):
         g = self.running_goal()

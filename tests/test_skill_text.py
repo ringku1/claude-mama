@@ -43,6 +43,15 @@ class SkillText(unittest.TestCase):
             if script.endswith(".py") and script not in ("fileio.py", "clock.py", "activity.py", "overview.py", "self-update.py"):
                 self.assertIn(script, text, f"scripts/{script} is never mentioned, so it is never run")
 
+    def test_each_role_keeps_its_model(self):
+        # supervision and operation on Opus, planning on Fable, code writing on Sonnet
+        self.assertRegex(read("SKILL.md").split("---")[1], r"(?m)^model: opus$")
+        agents = read(os.path.join("rules", "agents.md"))
+        for role, model in (("Supervision", "Opus"), ("Planning", "Fable"), ("Code writing", "Sonnet"),
+                            ("Operation", "Opus")):
+            self.assertRegex(agents, rf"(?m)^\| {role} \| {model} \|", role)
+        self.assertIn('`model: "fable"`', agents)
+
     def test_every_section_pointed_to_exists(self):
         texts = [read("SKILL.md")] + [read(os.path.join("rules", f)) for f in os.listdir(os.path.join(ROOT, "rules"))]
         pointers = {m for t in texts for m in re.findall(r"rules/([\w-]+\.md)`? (?:→|§) \"?([A-Z][\w ]*?)\"?(?=[.;,)\s]|$)", t)}
