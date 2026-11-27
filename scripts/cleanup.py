@@ -13,7 +13,8 @@ that is safe elsewhere:
   `<branch>-S<n>` step branches, and each --branch (`<repo>:` for another repo). After one
   `git fetch --prune origin` per repo: the local branch is deleted when every commit is on a remote;
   the branch on origin is deleted only when merged (its PR merged, or it is in origin/<base>), never
-  while its PR is open. Never the base, the default branch, main/master or a checked-out branch.
+  while its PR is open. Never the base, the default branch, main/master, a checked-out branch or one
+  an open goal of the store names in its plan.md or log.md.
 - the goal folder: logs `E cleaned: …`, then moves to `<store>/.archive/<slug>/` (a taken name gets
   `-2`, `-3`…) without its dot-files (caches, locks). A goal already there is cleaned in place.
 --dry-run prints what would happen and changes nothing (it still fetches).
@@ -83,7 +84,9 @@ def name_pattern(slug):
 def find_worktrees(main, slug, head, extra, other_slugs):
     found = []
     own, longer = name_pattern(slug), [name_pattern(s) for s in other_slugs if len(s) > len(slug)]
-    for path, _ in worktrees(main)[1:]:
+    for path, _ in worktrees(main):
+        if path == os.path.normpath(main):
+            continue
         name = os.path.basename(path)
         if own.match(name) and not any(p.match(name) for p in longer):
             found.append(path)
@@ -165,6 +168,9 @@ def clean_branch(run, repo, branch, base, fetched):
     protected = {base, default_branch(repo), "main", "master"}
     if branch in protected:
         return run.keep(f"branch {label} — the base or default branch")
+    users = [s for s, text in run.open_goals if re.search(rf"(?<![\w/.-]){re.escape(branch)}(?![\w/.-])", text)]
+    if users:
+        return run.keep(f"branch {label} — open goal {', '.join(users)} names it")
     if branch in {b for p, b in worktrees(repo) if p not in run.removed}:  # a dry run's too
         return run.keep(f"branch {label} — checked out in a worktree")
     if out(repo, "rev-parse", "--verify", "-q", f"refs/heads/{branch}") is not None:
@@ -192,6 +198,26 @@ def clean_branch(run, repo, branch, base, fetched):
         if code != 0:
             return run.keep(f"branch {label} on origin — {err.splitlines()[-1] if err else 'delete failed'}")
     run.did(f"delete branch {label} on origin (merged{', PR ' + pr.split()[1] if pr else ''})")
+
+
+def open_goal_texts(store, slug):
+    """[(slug, plan.md + log.md text)] of the store's other open goals: a branch they name stays."""
+    found = []
+    for s in sorted(os.listdir(store)):
+        d = os.path.join(store, s)
+        if s == slug or s.startswith(".") or not os.path.isfile(os.path.join(d, "plan.md")):
+            continue
+        if header(d).get("status", "?") in CLOSED:
+            continue
+        text = ""
+        for name in ("plan.md", "log.md"):
+            try:
+                with open(os.path.join(d, name), encoding="utf-8", errors="replace") as f:
+                    text += f.read()
+            except OSError:
+                pass
+        found.append((s, text))
+    return found
 
 
 def archive(store, goal_dir, slug):
@@ -245,6 +271,7 @@ def main():
     others = [s for s in os.listdir(store) if s != slug and os.path.isdir(os.path.join(store, s))]
     run = Run(dry)
     run.main = main_checkout
+    run.open_goals = open_goal_texts(store, slug)
 
     branches = []
     for path in find_worktrees(main_checkout, slug, head, extra_wts, others):

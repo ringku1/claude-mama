@@ -144,6 +144,21 @@ class Cleanup(Base):
         self.assertTrue(self.local("main"))
         self.assertFalse(self.local("fix/side"))
 
+    def test_a_branch_an_open_goal_names_is_kept(self):
+        self.worktree("mama-demo", "feat/shared")
+        self.goal("later", status="waiting", branch="feat/shared")
+        self.goal(branch="feat/shared")
+        out = self.clean()
+        self.assertIn("kept branch feat/shared — open goal later names it", out)
+        self.assertTrue(self.local("feat/shared"))
+
+    def test_a_bare_main_checkout_still_finds_the_first_worktree(self):
+        wt = self.worktree("mama-demo", "feat/x")
+        self.goal(branch="feat/x")
+        self.git("config", "core.bare", "true")
+        self.clean()
+        self.assertFalse(os.path.exists(wt))
+
     @unittest.skipIf(os.name == "nt", "the fake gh is a shebang script")
     def test_an_open_pr_keeps_its_branch_on_origin(self):
         self.worktree("mama-demo", "feat/x")
