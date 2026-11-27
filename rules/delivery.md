@@ -79,7 +79,7 @@ The user says the work is finished: clean up what it left behind. Typing the com
    - nothing → this session's goal, or else list the closed goals and ask which (multiSelect).
 2. **An open goal** is closed first (Close, above). If steps are left, ask: finish them / abort (`status=aborted`) and clean. Another session's running goal only when the user named it.
 3. **Find what's outside the obvious.** The script finds the goal's own worktrees (`mama-<slug>`, `-<n>` per card, `.S<n>` per step) and the header's one `branch:`. Pass the rest from `log.md` and the header: `--branch <name>` per card branch (`E pushed`, `E pr`, `branch kept` lines), `--branch <repo>:<name>` and `--worktree <path>` for another repo.
-4. **Run** `scripts/cleanup.py <store> <slug> [--worktree …] [--branch …]` per goal. Several goals: run each with `--dry-run` first, show the lines, and ask once: clean (recommended) / pick some / cancel. What the script does:
+4. **Run** `scripts/cleanup.py <store> <slug> [--worktree …] [--branch …]` per goal. Several goals: run each with `--dry-run` first, show the lines, and ask once: clean (recommended) / archive only (`--archive-only`: folders only, no worktree or branch) / cancel. What the script does:
    - removes worktrees that are clean and pushed (never forced);
    - deletes local branches whose commits are all on a remote;
    - deletes a branch on origin only once it's merged, never while its PR is open;

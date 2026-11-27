@@ -2,7 +2,7 @@
 """Clean up what a finished goal left behind (`/mama done`, rules/delivery.md → Done).
 
 Usage:
-  cleanup.py <store> <slug> [--dry-run] [--worktree <path>]... [--branch [<repo>:]<name>]...
+  cleanup.py <store> <slug> [--dry-run] [--archive-only] [--worktree <path>]... [--branch [<repo>:]<name>]...
 
 Refuses a goal that isn't closed (status done or aborted): close it first. Then, deleting only work
 that is safe elsewhere:
@@ -17,7 +17,8 @@ that is safe elsewhere:
   an open goal of the store names in its plan.md or log.md.
 - the goal folder: logs `E cleaned: …`, then moves to `<store>/.archive/<slug>/` (a taken name gets
   `-2`, `-3`…) without its dot-files (caches, locks). A goal already there is cleaned in place.
---dry-run prints what would happen and changes nothing (it still fetches).
+--dry-run prints what would happen and changes nothing (it still fetches). --archive-only touches no
+worktree or branch: it only logs and moves the folder.
 Prints one line per item (removed / deleted / kept — why) and a summary line. Exit 2 on a refusal.
 """
 import os
@@ -32,6 +33,11 @@ import log as mama_log  # noqa: E402
 
 CLOSED = ("done", "aborted")
 ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+
+
+def canon(path):
+    """One spelling per folder (macOS /private/var, Windows short names, case), for comparing paths."""
+    return os.path.normcase(os.path.realpath(path))
 
 
 def git(repo, *args):
@@ -85,7 +91,7 @@ def find_worktrees(main, slug, head, extra, other_slugs):
     found = []
     own, longer = name_pattern(slug), [name_pattern(s) for s in other_slugs if len(s) > len(slug)]
     for path, _ in worktrees(main):
-        if path == os.path.normpath(main):
+        if canon(path) == canon(main):
             continue
         name = os.path.basename(path)
         if own.match(name) and not any(p.match(name) for p in longer):
@@ -94,7 +100,7 @@ def find_worktrees(main, slug, head, extra, other_slugs):
         if "/" not in tok and "\\" not in tok or "<" in tok:
             continue
         p = os.path.normpath(os.path.join(main, os.path.expanduser(tok)))
-        if os.path.isdir(p) and p not in found and repo_of(p):
+        if os.path.isdir(p) and canon(p) not in {canon(f) for f in found} and repo_of(p):
             found.append(p)
     return found
 
@@ -158,20 +164,20 @@ def clean_worktree(run, path, branches):
         if code != 0:
             return run.keep(f"worktree {path} — {err.splitlines()[-1] if err else 'remove failed'}")
     run.did(f"remove worktree {path}")
-    run.removed.add(path)
+    run.removed.add(canon(path))
     if branch:
         branches.append((repo, branch))
 
 
 def clean_branch(run, repo, branch, base, fetched):
-    label = f"{branch}" + ("" if repo == run.main else f" ({repo})")
+    label = f"{branch}" + ("" if canon(repo) == canon(run.main) else f" ({repo})")
     protected = {base, default_branch(repo), "main", "master"}
     if branch in protected:
         return run.keep(f"branch {label} — the base or default branch")
     users = [s for s, text in run.open_goals if re.search(rf"(?<![\w/.-]){re.escape(branch)}(?![\w/.-])", text)]
     if users:
         return run.keep(f"branch {label} — open goal {', '.join(users)} names it")
-    if branch in {b for p, b in worktrees(repo) if p not in run.removed}:  # a dry run's too
+    if branch in {b for p, b in worktrees(repo) if canon(p) not in run.removed}:  # a dry run's too
         return run.keep(f"branch {label} — checked out in a worktree")
     if out(repo, "rev-parse", "--verify", "-q", f"refs/heads/{branch}") is not None:
         ahead = not_pushed(repo, f"refs/heads/{branch}")
@@ -235,11 +241,13 @@ def archive(store, goal_dir, slug):
 
 
 def parse(argv):
-    args, dry, wts, brs, i = [], False, [], [], 0
+    args, dry, only, wts, brs, i = [], False, False, [], [], 0
     while i < len(argv):
         a = argv[i]
         if a == "--dry-run":
             dry = True
+        elif a == "--archive-only":
+            only = True
         elif a in ("--worktree", "--branch") and i + 1 < len(argv):
             (wts if a == "--worktree" else brs).append(argv[i + 1])
             i += 1
@@ -250,11 +258,11 @@ def parse(argv):
         i += 1
     if len(args) != 2:
         sys.exit(__doc__)
-    return args[0], args[1], dry, wts, brs
+    return args[0], args[1], dry, only, wts, brs
 
 
 def main():
-    store, slug, dry, extra_wts, extra_brs = parse(sys.argv[1:])
+    store, slug, dry, only, extra_wts, extra_brs = parse(sys.argv[1:])
     store = os.path.abspath(store)
     goal_dir, archived = os.path.join(store, slug), False
     if not os.path.isfile(os.path.join(goal_dir, "plan.md")):
@@ -274,26 +282,28 @@ def main():
     run.open_goals = open_goal_texts(store, slug)
 
     branches = []
-    for path in find_worktrees(main_checkout, slug, head, extra_wts, others):
+    for path in ([] if only else find_worktrees(main_checkout, slug, head, extra_wts, others)):
         clean_worktree(run, path, branches)
     named = head.get("branch", "")
     if re.fullmatch(r"[\w./-]+", named) and git(main_checkout, "check-ref-format", "--branch", named)[0] == 0:
         branches.append((main_checkout, named))
         steps = out(main_checkout, "for-each-ref", "--format=%(refname:short)", f"refs/heads/{named}-S*") or ""
         branches += [(main_checkout, b) for b in steps.split() if re.fullmatch(re.escape(named) + r"-S\d+", b)]
-    for spec in extra_brs:
+    if only:
+        branches = []
+    for spec in ([] if only else extra_brs):
         repo, _, name = spec.rpartition(":") if ":" in spec and not re.match(r"^[A-Za-z]:\\", spec) else ("", "", spec)
         branches.append((os.path.normpath(os.path.join(main_checkout, os.path.expanduser(repo))) if repo
                          else main_checkout, name))
 
     fetched, seen = {}, set()
     for repo, branch in branches:
-        if (repo, branch) in seen:
+        if (canon(repo), branch) in seen:
             continue
-        seen.add((repo, branch))
+        seen.add((canon(repo), branch))
         if repo not in fetched:
             fetched[repo] = git(repo, "fetch", "-q", "--prune", "origin")[0] == 0
-        base = head.get("base", "") if repo == main_checkout else ""
+        base = head.get("base", "") if canon(repo) == canon(main_checkout) else ""
         if not re.fullmatch(r"[\w./-]+", base or ""):
             base = default_branch(repo) or ""
         clean_branch(run, repo, branch, base, fetched[repo])

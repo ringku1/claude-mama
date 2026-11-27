@@ -159,6 +159,15 @@ class Cleanup(Base):
         self.clean()
         self.assertFalse(os.path.exists(wt))
 
+    def test_archive_only_touches_no_worktree_or_branch(self):
+        wt = self.worktree("mama-demo", "feat/x")
+        self.goal(branch="feat/x")
+        out = self.clean("demo", "--archive-only")
+        self.assertTrue(os.path.isdir(wt))
+        self.assertTrue(self.local("feat/x"))
+        self.assertIn("0 removed or deleted, 0 kept", out)
+        self.assertTrue(os.path.isdir(os.path.join(self.store, ".archive", "demo")))
+
     @unittest.skipIf(os.name == "nt", "the fake gh is a shebang script")
     def test_an_open_pr_keeps_its_branch_on_origin(self):
         self.worktree("mama-demo", "feat/x")
