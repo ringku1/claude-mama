@@ -52,7 +52,7 @@ Separate PRs for independent parts if repo rules say so. Log `pr <url>`.
 
 ## Trello (if a card is linked and a Trello connector is available)
 
-Comment right after plan approval (what will change, 1-2 lines), after each push, PR and test result, and when a decision changes what the card describes (schema, contract). ≤5 plain lines: done, test result, next. Comments only; card moves per the repo's CONTRIBUTING. Log each as `trello`; a linked card with no `trello` line blocks close. No connector → list what to set in the final message.
+An issue goal's card gets only its report (`rules/issue.md` → Report). Otherwise: comment right after plan approval (what will change, 1-2 lines), after each push, PR and test result, and when a decision changes what the card describes (schema, contract). ≤5 plain lines: done, test result, next. Comments only; card moves per the repo's CONTRIBUTING. Log each as `trello`; a linked card with no `trello` line blocks close. No connector → list what to set in the final message.
 
 ## Close
 

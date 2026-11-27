@@ -1,8 +1,8 @@
 ---
 name: mama
-description: Personal goal-based work loop. Runs only when the user types /mama. Takes any input (text, file, md, Trello card, PR/issue, "research feature X"), researches, asks questions that pin down what the user expects and confirms them as concrete examples, plans, then loops dev → test → fix with as many parallel agents as the work allows, and hunts for bugs (rounds capped by the goal's tier), tracking everything in files. Subcommands: quick, status, ask, test, doc, fix, change, pause, abort, list, resume.
+description: Personal goal-based work loop. Runs only when the user types /mama. Takes any input (text, file, md, Trello card, PR/issue, "research feature X"), researches, asks questions that pin down what the user expects and confirms them as concrete examples, plans, then loops dev → test → fix with as many parallel agents as the work allows, and hunts for bugs (rounds capped by the goal's tier), tracking everything in files. Subcommands: quick, issue, status, ask, test, doc, fix, change, pause, abort, list, resume.
 disable-model-invocation: true
-argument-hint: "<goal | quick <task> | status | ask [slug] <question> | test [slug] [what] | doc [slug] | fix [slug] [what] | change [slug] <what> | pause | abort | list | resume <slug>>"
+argument-hint: "<goal | quick <task> | issue <card|issue|PR|text> | status | ask [slug] <question> | test [slug] [what] | doc [slug] | fix [slug] [what] | change [slug] <what> | pause | abort | list | resume <slug>>"
 ---
 
 # mama
@@ -42,6 +42,7 @@ Parse `$ARGUMENTS`:
 | `list` | Run `scripts/list.py <store>` and show its output. |
 | `resume <slug>` | Re-entry (below), continue. With no slug: list open goals and ask which. |
 | `quick <task>` | A quick-tier goal (Tiers, below). |
+| `issue <card, GitHub issue, PR or text>` | Fix a reported issue end to end: reproduce it first, fix and re-test until its own steps pass, then report on the card, issue and PR — read `rules/issue.md`. |
 | anything else | New goal. Other open goals are fine — each runs isolated. |
 
 ## Where things live

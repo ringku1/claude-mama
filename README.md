@@ -57,6 +57,7 @@ Don't have Claude Code yet? Get it at [code.claude.com](https://code.claude.com)
 | `/mama ask <question>` | ask about the work ("why did you choose X?") |
 | `/mama test` | get steps to try it yourself, plus an automatic re-check |
 | `/mama doc` | get one page that explains the whole work in plain words: the flow with diagrams, each function, each database column and why, what it depends on, and what's left |
+| `/mama issue <card, issue or PR>` | fix a reported bug: it reproduces it first, fixes and re-tests until the issue's own steps pass, then comments the result on the card, issue and PR |
 | `/mama fix` | fix what a test or review found |
 | `/mama change <what>` | change the plan |
 | `/mama pause` · `/mama resume` · `/mama list` | pause, continue, or see all work |
@@ -151,6 +152,7 @@ It stops with nothing changed if `settings.json` isn't valid JSON, and refuses t
 - **A wide plan, run in parallel.** Steps own separate files, so many run at once. Time estimates come from the longest chain of dependent steps.
 - **Evidence, not claims.** A step is done when its check passes. After building, it hunts for bugs (a code review plus a check of every promised example and edge case), fixes the reproduced bugs that matter (minor ones become listed follow-ups), and hunts again until a round comes back clean, all before anything is pushed. If the fixes keep making new bugs, it stops and asks — usually to simplify. After pushing, it waits for your CI: red CI sends it back to fixing, so the work closes only when CI is green and a final check passes — and it closes right then, instead of waiting on your review. A branch already merged into its base is deleted, so none is left behind.
 - **Measured cost and time.** It reads real token spend. The budget you approve starts from what your past goals in this repo really took. At 70% of it mama raises the budget once by itself (to 1.5× of what you approved, set at approval), and the next time asks you; when running on its own it may still go up to 2× for work you already approved and tells you — never further without asking.
+- **Reported bugs, closed the loop.** `/mama issue` reads the card, issue or PR in full, checks that the bug isn't already fixed, and reproduces it before asking anything; if it can't, it asks you instead of guessing a fix. Once fixed, it reruns the issue's own steps on the final code. When CI is green, it comments on every place the bug was reported: what was wrong, what changed, how it was verified, where to look, and what to check by hand.
 - **Sized to the task.** Small tasks run as quick goals, most as standard, and only database, security or multi-module work as full goals; the bug hunt stops after one round (two for full goals) and then asks you, instead of looping.
 - **Safe by default.**
   - Each piece of work gets its own git branch and worktree.

@@ -20,7 +20,8 @@ Guards (they enforce the skill's rules, so state can't drift):
   approval of a full goal also needs `E research`, `E expectations` and `E playback` log lines — a
   build/fix/mixed goal also `E overlap` (the work isn't already on the base or in a PR) and `E db`
   before the playback —
-  (rules/research.md, rules/questions.md) and a budget ceiling; a quick goal's needs `E playback`
+  (rules/research.md, rules/questions.md) and a budget ceiling; a quick goal's needs `E playback`;
+  an issue goal's (header `issue:` set, rules/issue.md), any tier, also `E overlap` and `E repro: …`
 - budget is always `~<spent>k / <size>`, size S, M or `L <n>k|M` (e.g. `L 800k`, `L 1.5M`): the Stop hook measures
   the spend part and reads the ceiling from the size, so neither can be dropped
 - tier is quick | standard | full (standard and full share the approval guards above); auto-raise is a
@@ -36,7 +37,8 @@ Guards (they enforce the skill's rules, so state can't drift):
 - header status done runs close-check.py and is refused until it prints OK
 - added rows get the next free id; a step needs title + verify, deps must exist; rows are never
   deleted (set status=obsolete with a reason in notes)
-- first switch to running with a linked Trello card and no `trello` log line prints a REMINDER
+- first switch to running with a linked Trello card and no `trello` log line prints a REMINDER (not on
+  an issue goal: its card gets one comment, the report at the end)
 - `now` stamps the real HH:MM in any row, added ones too; S+/C+ fill the template's blank row first
 - a step set to done/unverified while a criterion it proves (`proven by`) has no evidence prints a
   WARNING with the plan-set command to fill it
@@ -221,6 +223,14 @@ def park(lines, text):
     print("PARKED", lines[at])
 
 
+CHECKED = re.compile(r"^E\d+ \S+ repro: (?:confirmed|already fixed|not reproduced)\b", re.M)
+
+
+def is_issue(value):
+    """An issue goal (/mama issue) has its `issue:` header set: the places it was reported, or `text`."""
+    return value not in ("", "—", "-", "none")
+
+
 def header_value(lines, key):
     for l in lines:
         if l.startswith("## "):
@@ -243,6 +253,12 @@ def guard_header(path, lines, updates):
         sys.exit(f"REFUSED: tier={updates['tier']!r}; use one of {' | '.join(TIERS)}")
     if "auto-raise" in updates:
         updates["auto-raise"] = auto_raise_value(updates["auto-raise"])
+    if "issue" in updates and updates["issue"] not in ("—", "none"):
+        items = [x for x in re.split(r"[,\s]+", updates["issue"]) if x]
+        if items != ["text"] and not (items and all(re.fullmatch(r"https?://[^\s|,]+", x) for x in items)):
+            sys.exit(f"REFUSED: issue={updates['issue']!r}; list the places it was reported as links "
+                     "(`<url>, <url>`: card, GitHub issue, PR), or `text` when it was typed in")
+        updates["issue"] = ", ".join(dict.fromkeys(items))
     pr = updates.get("pr")
     if pr is not None and pr not in PR_VALUES and not re.match(r"https?://\S+$", pr):
         sys.exit(f"REFUSED: pr={pr!r}; use one of {' | '.join(PR_VALUES)} | <PR url>")
@@ -265,12 +281,17 @@ def guard_header(path, lines, updates):
                  "(each point settled with a source, or asked), then log `E expectations: <n> settled, <m> asked`.")
     db = [m.start() for m in re.finditer(r"^E\d+ \S+ db\b", log, re.M)]
     code_goal = header_value(lines, "type") in ("build", "fix", "mixed")
-    if first_go and mode != "quick" and code_goal and not re.search(r"^E\d+ \S+ overlap\b", log, re.M):
+    issue_goal = is_issue(header_value(lines, "issue"))
+    if first_go and (mode != "quick" or issue_goal) and code_goal and not re.search(r"^E\d+ \S+ overlap\b", log, re.M):
         sys.exit("REFUSED: no overlap check. Before planning code, check that the work isn't done or under way "
                  "elsewhere (rules/research.md → Overlap): origin/<base> (`git log origin/<base> -i --grep '<keyword>'`, "
                  "the files you'd add), and open or merged PRs (`gh pr list --state all --search '<keyword>'`); "
                  "then log `E overlap: none — <what you searched>` or `E overlap: <what exists> → <what it changes>`. "
                  "A brief the user brought answers questions; it doesn't replace this check.")
+    if first_go and issue_goal and not CHECKED.search(log):
+        sys.exit("REFUSED: the issue isn't checked yet. Reproduce it on the latest base by its own steps, find the "
+                 "cause (rules/issue.md → Check), then log `E repro: confirmed — <what fails, how>`, or "
+                 "`E repro: already fixed — <commit or PR>` / `E repro: not reproduced — <what you tried>` and ask the user.")
     if first_go and mode != "quick" and code_goal and not db:
         sys.exit("REFUSED: no database decision. If research found database changes, propose the whole design "
                  "and discuss it with the user until they agree (rules/questions.md → Database changes), then log "
@@ -307,7 +328,8 @@ def guard_header(path, lines, updates):
         trello = header_value(lines, "trello")
         logp = os.path.join(os.path.dirname(os.path.abspath(path)), "log.md")
         log = open(logp, encoding="utf-8").read() if os.path.exists(logp) else ""
-        if trello not in ("", "none", "—") and not re.search(r"^E\d+ \d\d:\d\d trello", log, re.M):
+        if (trello not in ("", "none", "—") and not is_issue(header_value(lines, "issue"))
+                and not re.search(r"^E\d+ \d\d:\d\d trello", log, re.M)):
             print("REMINDER: Trello card linked — post the start comment now (what this goal will change), log `trello`.")
 
 
@@ -396,7 +418,7 @@ def set_header(lines, updates):
                 print(lines[i])
                 break
         else:  # plans from before these fields get them added: approved/auto-raise by the budget, tier by the mode
-            anchor = {"approved": "budget: ", "auto-raise": "budget: ", "tier": "mode: "}.get(k)
+            anchor = {"approved": "budget: ", "auto-raise": "budget: ", "tier": "mode: ", "issue": "trello: "}.get(k)
             at = next((i for i in range(end) if anchor and anchor in lines[i]), None)
             if at is None:
                 sys.exit(f"header field {k!r} not found")

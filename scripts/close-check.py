@@ -4,7 +4,8 @@
 Usage: close-check.py <store>/<slug>
 Checks evidence, step times, placeholders, Trello, metrics, patterns, profile, commits, the Stop
 hook's heartbeat, and — for build/fix/mixed goals — the bug hunt against the plan's tier (its round-1
-level, its round cap, a clean last round or the user's deliver decision).
+level, its round cap, a clean last round or the user's deliver decision); for an issue goal, that it
+was checked first, its repro passes after the last fix, and every place it was reported got the report.
 Prints each missing item, then a prefilled metrics line (fill the `?` fields from memory
 of the run). Exit 0 = ready to set status done; exit 1 = something is missing.
 """
@@ -283,6 +284,52 @@ def ci_problems(log, head):
     return []
 
 
+REPRO = re.compile(r"^E\d+ \S+ repro: (confirmed|already fixed|not reproduced|passes|fails)\b", re.M)
+REPORTED = re.compile(r"^E\d+ \S+ reported\b(.*)$", re.M)
+PR_OPENED = re.compile(r"^E\d+ \S+ pr https?://", re.M)
+STEP_DONE = re.compile(r"^E\d+ \S+ (?:done|unverified) (S\d+)\b", re.M)
+
+
+def url_key(url):
+    """One key per place — a card, a GitHub issue or PR — whatever link form or comment anchor is used:
+    a card's long or short link, a PR's #issuecomment or #discussion anchor."""
+    u = re.sub(r"^https?://(www\.)?", "", url.strip().rstrip(".,;:)")).split("#")[0].split("?")[0].rstrip("/")
+    m = re.match(r"(trello\.com/c/[^/]+|github\.com/[^/]+/[^/]+/(?:issues|pull)/\d+)", u)
+    return (m.group(1) if m else u).lower()
+
+
+def issue_problems(log, head, code_steps):
+    """An issue goal (/mama issue, rules/issue.md; header `issue:` set) closes only when the issue was
+    checked first (`E repro: confirmed | already fixed | not reproduced`); when it changed code (a
+    build or fix step in `code_steps` finished), the issue's own repro was run again after the last
+    of them and passed (`E repro: passes`); and each place in `issue:` got the report
+    (`E reported <url> …`) after the last push, CI result, PR and repro line, so it tells the end state."""
+    value = head.get("issue", "")
+    if value in ("", "—", "-", "none"):
+        return []
+    out = []
+    repros = list(REPRO.finditer(log))
+    if not any(r.group(1) not in ("passes", "fails") for r in repros):
+        out.append("the issue was never checked — reproduce it by its own steps on the latest base and log "
+                   "`E repro: confirmed — <what fails, how>` (or `already fixed — …` / `not reproduced — …`) "
+                   "(rules/issue.md → Check)")
+    if code_steps:
+        done = [m.start() for m in STEP_DONE.finditer(log) if m.group(1) in code_steps]
+        after = [r for r in repros if r.start() > (done[-1] if done else -1)]
+        if not after or after[-1].group(1) != "passes":
+            out.append("the issue's repro wasn't run again after the last fix — rerun it the way it first failed "
+                       "and log `E repro: passes — <how>`; `fails` → another fix step (rules/issue.md → Fix until it holds)")
+    marks = [m.start() for rx in (PUSH, CI, PR_OPENED, REPRO) for m in rx.finditer(log)]
+    since = max(marks) if marks else -1
+    reported = {url_key(u) for m in REPORTED.finditer(log) if m.start() > since
+                for u in re.findall(r"https?://[^\s,]+", m.group(1))}
+    for url in dict.fromkeys(re.findall(r"https?://[^\s,]+", value)):
+        if url_key(url) not in reported:
+            out.append(f"{url} has no report since the last push, CI result and repro — post what was wrong, what "
+                       "changed, how it was verified and where, then log `E reported <url> — …` (rules/issue.md → Report)")
+    return out
+
+
 def branch_problems(goal, head, log):
     """A goal branch that is already merged into its base (a fast-forward, or a PR merged before
     close) is deleted, locally and on origin, so no merged branch is left behind; a branch the goal
@@ -499,7 +546,8 @@ def main():
             missing.append(f"criterion {c[0]} is unverified and not yet accepted by the user — ask, then log "
                            "`D … unverified accepted: <ids> … (tag: user)`")
 
-    if head.get("trello", "none") not in ("none", "—", "") and not re.search(r"^E\d+ \d\d:\d\d trello", log, re.M):
+    if (head.get("trello", "none") not in ("none", "—", "")
+            and not re.search(r"^E\d+ \d\d:\d\d (?:trello|reported \S*trello\.com)", log, re.M)):
         missing.append("Trello card linked but no `trello` log line")
 
     tier = tier_of(head)
@@ -539,6 +587,9 @@ def main():
     missing += heartbeat_problems(goal, log, start)
     missing += ci_problems(log, head)
     missing += branch_problems(goal, head, log)
+    code_steps = {s[0] for s in live if "kind" in si and s[si["kind"]] in ("build", "fix")
+                  and s[si["status"]] in FINISHED_STEP}
+    missing += issue_problems(log, head, code_steps)
 
     # the measure may use the Stop hook's time up to MAMA_SPEND_DEADLINE.
     # The hook writes the final spend to the header after close-check, so judge by this run's own

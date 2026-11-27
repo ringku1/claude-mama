@@ -494,6 +494,90 @@ class CI(CloseBase):
         self.assertNotIn("CI", self.close(r))
 
 
+class Issue(CloseBase):
+    """An issue goal (/mama issue) closes when it was checked first, its repro passes after the last
+    fix, and every place it was reported got the report after the delivered state (rules/issue.md)."""
+    CARD = "https://trello.com/c/AbC123/45-save-button-does-nothing"
+    PR = "https://github.com/o/r/pull/12"
+
+    def issue_goal(self, issue=None):
+        g = self.ready_goal()
+        self.run_s("plan-set.py", self.plan(g), "--header", f"issue={issue or self.CARD + ', ' + self.PR}")
+        return g, os.path.join(g, "log.md")
+
+    def test_closes_after_the_check_the_recheck_and_every_report(self):
+        g, log = self.issue_goal()
+        out = self.close(g, ok=False)
+        self.assertIn("the issue was never checked", out)
+        self.assertIn("repro wasn't run again after the last fix", out)
+        self.assertIn(f"{self.CARD} has no report", out)
+        self.assertIn(f"{self.PR} has no report", out)
+        self.run_s("log.py", log, "E", "repro: confirmed — Save on the lesson form returns 500")
+        self.run_s("log.py", log, "E", "repro: passes — the form saves; lesson_test.go TestSave")
+        self.run_s("log.py", log, "E", "pushed abc1234 to feat/x")
+        self.run_s("log.py", log, "E", "ci abc1234: green — 3 runs")
+        self.run_s("log.py", log, "E", "reported https://trello.com/c/AbC123 — fixed, how to check")  # the card's short link
+        out = self.close(g, ok=False)
+        self.assertNotIn("trello.com", out)
+        self.assertIn(f"{self.PR} has no report", out)
+        self.run_s("log.py", log, "E", "reported to https://github.com/o/r/pull/12#issuecomment-99 — noted on the PR")
+        self.close(g, ok=True)
+
+    def test_a_report_before_the_last_push_and_ci_is_stale(self):
+        g, log = self.issue_goal(self.PR)
+        self.run_s("log.py", log, "E", "repro: confirmed — 500 on save")
+        self.run_s("log.py", log, "E", "repro: passes — saves")
+        self.run_s("log.py", log, "E", f"reported {self.PR} — fixed")
+        self.run_s("log.py", log, "E", "pushed abc1234 to feat/x")
+        self.run_s("log.py", log, "E", "ci abc1234: green — 1 run")
+        self.assertIn(f"{self.PR} has no report since the last push", self.close(g, ok=False))
+        self.run_s("log.py", log, "E", f"reported {self.PR} — fixed, CI green")
+        self.close(g, ok=True)
+
+    def test_a_fix_after_the_recheck_needs_another_recheck(self):
+        g, log = self.issue_goal("text")  # typed in: nowhere to report
+        self.run_s("log.py", log, "E", "repro: confirmed — 500 on save")
+        self.run_s("log.py", log, "E", "repro: passes — saves")
+        self.close(g, ok=True)
+        p = self.plan(g)
+        self.run_s("plan-set.py", p, "S+", "kind=fix", "title=hunt fix", "verify=go test")
+        self.run_s("step.py", p, "S2", "running")
+        self.run_s("step.py", p, "S2", "done", "failing-first: TestSaveEmpty")
+        self.assertIn("repro wasn't run again after the last fix", self.close(g, ok=False))
+        self.run_s("log.py", log, "E", "repro: fails — empty title still 500")
+        self.assertIn("repro wasn't run again after the last fix", self.close(g, ok=False))
+        self.run_s("log.py", log, "E", "repro: passes — saves, empty title too")
+        self.close(g, ok=True)
+
+    def test_already_fixed_needs_no_recheck_only_the_report(self):
+        g, log = self.issue_goal(self.CARD)
+        self.run_s("plan-set.py", self.plan(g), "S1", "status=obsolete", "notes=already fixed on main")
+        self.run_s("log.py", log, "E", "repro: already fixed — 1a2b3c4 on main (PR #40)")
+        self.assertIn(f"{self.CARD} has no report", self.close(g, ok=False))
+        self.run_s("log.py", log, "E", f"reported {self.CARD} — already fixed by PR #40")
+        self.close(g, ok=True)
+
+    def test_a_card_report_is_its_trello_line(self):
+        g, log = self.issue_goal(self.CARD)
+        self.run_s("plan-set.py", self.plan(g), "--header", f"trello={self.CARD}")
+        self.run_s("log.py", log, "E", "repro: confirmed — 500")
+        self.run_s("log.py", log, "E", "repro: passes — saves")
+        self.assertIn("no `trello` log line", self.close(g, ok=False))
+        self.run_s("log.py", log, "E", f"reported {self.CARD} — fixed")
+        self.close(g, ok=True)
+
+    def test_other_goals_are_not_issue_goals(self):
+        self.assertNotIn("repro", self.close(self.ready_goal(), ok=True))
+
+    def test_url_key_matches_a_place_however_it_is_linked(self):
+        k = load_cc().url_key
+        self.assertEqual(k(self.CARD), k("https://trello.com/c/AbC123"))
+        self.assertEqual(k(self.PR), k("https://github.com/o/r/pull/12/files#discussion_r5"))
+        self.assertEqual(k("https://github.com/O/R/issues/3"), k("http://www.github.com/o/r/issues/3?x=1"))
+        self.assertNotEqual(k("https://github.com/o/r/issues/12"), k(self.PR))
+        self.assertNotEqual(k("https://github.com/o/r/pull/1"), k(self.PR))
+
+
 def ago(minutes):
     """HH:MM `minutes` from now (negative: ahead) — raw log lines must keep times rising, or the
     log's clock rolls them to the next day."""

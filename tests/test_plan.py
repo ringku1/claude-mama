@@ -222,11 +222,46 @@ class Expectations(Base):
         self.run_s("log.py", log, "E", "playback: confirmed — You'll get: x")
         self.run_s("plan-set.py", p, "--header", "status=approved")
 
+    def test_an_issue_goal_is_checked_before_approval_at_any_tier(self):
+        g = self.run_s("new-goal.py", self.store, "q", "fix", "t", "--quick",
+                       "--issue", "https://github.com/o/r/issues/3").splitlines()[0]
+        p, log = self.plan(g), os.path.join(g, "log.md")
+        self.run_s("plan-set.py", p, "S+", "title=a", "verify=v")
+        self.run_s("log.py", log, "E", "playback: confirmed — You'll get: x")
+        self.assertIn("no overlap check", self.run_s("plan-set.py", p, "--header", "status=approved", ok=False))
+        self.run_s("log.py", log, "E", "overlap: none — searched main and PRs for 'save'")
+        self.assertIn("the issue isn't checked yet", self.run_s("plan-set.py", p, "--header", "status=approved", ok=False))
+        self.run_s("log.py", log, "E", "repro: passes — x")  # a recheck isn't the check
+        self.run_s("plan-set.py", p, "--header", "status=approved", ok=False)
+        self.run_s("log.py", log, "E", "repro: confirmed — 500 on save")
+        self.run_s("plan-set.py", p, "--header", "status=approved")
+
+    def test_an_issue_card_gets_no_start_comment_reminder(self):
+        g = self.run_s("new-goal.py", self.store, "q", "fix", "t", "--quick",
+                       "--issue", "https://trello.com/c/AbC123").splitlines()[0]
+        p, log = self.plan(g), os.path.join(g, "log.md")
+        self.run_s("plan-set.py", p, "S+", "title=a", "verify=v")
+        self.run_s("plan-set.py", p, "--header", "trello=https://trello.com/c/AbC123")
+        for line in ("playback: confirmed — You'll get: x", "overlap: none — t", "repro: confirmed — x"):
+            self.run_s("log.py", log, "E", line)
+        self.assertNotIn("REMINDER", self.run_s("plan-set.py", p, "--header", "status=running"))
+
     def test_quick_goal_needs_no_expectations(self):
         g = self.run_s("new-goal.py", self.store, "q", "fix", "t", "--quick").splitlines()[0]
         self.run_s("plan-set.py", self.plan(g), "S+", "title=a", "verify=v")
         self.run_s("log.py", os.path.join(g, "log.md"), "E", "playback: confirmed")
         self.run_s("plan-set.py", self.plan(g), "--header", "status=running")
+
+
+class IssueField(PlanBase):
+    def test_issue_field_is_added_to_an_older_plan(self):
+        s = self.read(self.p).replace(" | issue: —", "")
+        open(self.p, "w", encoding="utf-8").write(s)
+        self.ps("--header", "issue=text")
+        self.assertRegex(self.read(self.p), r"trello: [^|\n]* \| issue: text")
+        self.assertIn("REFUSED", self.ps("--header", "issue=10 cards (1317 1038)", ok=False))  # numbers can't be reported to
+        self.ps("--header", "issue=https://trello.com/c/a https://github.com/o/r/pull/1")
+        self.assertIn("issue: https://trello.com/c/a, https://github.com/o/r/pull/1", self.read(self.p))
 
 
 class Lean(PlanBase):

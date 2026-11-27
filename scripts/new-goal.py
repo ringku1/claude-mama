@@ -2,9 +2,12 @@
 """Create a goal's tracking folder, clean, in one step.
 
 Usage: new-goal.py <store> <slug> <type> "<where it came from>" [--tier quick|standard|full] [--quick]
+                   [--issue "<url>, <url>" | --issue text]
   type: build | fix | research | mixed
   --tier: the header's tier (— until research picks it; rules/research.md)
   --quick: same as --tier quick: mode quick, and a 3-line overview instead of the full one
+  --issue: an issue goal (/mama issue, rules/issue.md): the places it was reported (card, GitHub
+           issue, PR urls), each reported to at the end; `text` when it was typed in. Type fix.
 Creates <store>/<slug>/ (suffix -2, -3… if taken) with plan.md (header filled: slug, type,
 status planning, started now), overview.md (template) and log.md (empty, then E1 via log.py).
 Template comments are stripped; the start is marked as the first milestone (.milestone, see
@@ -36,13 +39,32 @@ def strip_comments(text):
 TIERS = ("quick", "standard", "full")
 
 
+def issue_value(typed):
+    """`issue:` as written in the header — `<url>, <url>` or `text` — or None: every place must be a
+    link, so the close check can tell which got the report."""
+    items = [x for x in re.split(r"[,\s]+", typed or "") if x]
+    if items == ["text"]:
+        return "text"
+    if items and all(re.fullmatch(r"https?://[^\s|,]+", x) for x in items):
+        return ", ".join(dict.fromkeys(items))
+    return None
+
+
 def parse(argv):
-    """(positional args, tier or None); exits with the usage on a bad --tier."""
-    args, tier, i = [], None, 0
+    """(positional args, tier or None, issue or None); exits with the usage on a bad --tier or --issue."""
+    args, tier, issue, i = [], None, None, 0
     while i < len(argv):
         a = argv[i]
         if a == "--quick":
             tier = "quick"
+        elif a == "--issue" or a.startswith("--issue="):
+            if a == "--issue":
+                i += 1
+                a = "--issue=" + (argv[i] if i < len(argv) else "")
+            issue = issue_value(a.split("=", 1)[1])
+            if not issue:
+                sys.exit("bad --issue: give the places it was reported as links (\"<url>, <url>\": card, GitHub "
+                         "issue, PR — a card number can't be reported to), or `text`\n\n" + __doc__)
         elif a == "--tier" or a.startswith("--tier="):
             if a == "--tier":
                 i += 1
@@ -53,14 +75,16 @@ def parse(argv):
         else:
             args.append(a)
         i += 1
-    return args, tier
+    return args, tier, issue
 
 
 def main():
-    args, tier = parse(sys.argv[1:])
+    args, tier, issue = parse(sys.argv[1:])
     quick = tier == "quick"
     if len(args) != 4 or args[2] not in {"build", "fix", "research", "mixed"}:
         sys.exit(__doc__)
+    if issue and args[2] != "fix":
+        sys.exit("an issue goal (--issue) is type fix\n\n" + __doc__)
     store, base, kind, source = args
     base = re.sub(r"[^a-z0-9-]+", "-", base.lower()).strip("-")[:48]
     os.makedirs(store, exist_ok=True)
@@ -85,6 +109,8 @@ def main():
     plan = re.sub(r"budget: ~<spent>k / <[^>]*>", "budget: ~0k / —", plan, count=1)
     plan = re.sub(r"started: <[^>]*>", f"started: {now}", plan, count=1)
     head, sep, rest = plan.partition("\n## ")
+    if issue:
+        head = re.sub(r"issue: <[^>]*>", lambda m: f"issue: {issue}", head, count=1)
     head = re.sub(r"(\w[\w ]*?): <[^>]*>", r"\1: —", head)  # unknown yet → —, set when known
     plan = head + sep + rest
     fileio.write_atomic(os.path.join(goal, "plan.md"), plan)

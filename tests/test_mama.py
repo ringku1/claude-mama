@@ -350,6 +350,18 @@ class Lean(Base):
         self.run_s("log.py", os.path.join(g, "log.md"), "E", "hunt 1: 1 found, 1 real, 1 fixed — /code-review low")  # one light round
         self.assertIn("OK", self.run_s("close-check.py", g))  # no lessons, profile or patterns needed
 
+    def test_new_issue_goal_records_where_it_was_reported(self):
+        urls = "https://trello.com/c/AbC123, https://github.com/o/r/pull/12"
+        g = self.run_s("new-goal.py", self.store, "save-fails", "fix", "card", "--issue", urls).splitlines()[0]
+        self.assertIn(f"issue: {urls}\n", self.read(self.plan(g)))
+        self.assertIn("issue: —", self.read(self.plan(self.new_goal())))  # other goals
+        self.run_s("new-goal.py", self.store, "x", "build", "t", "--issue", urls, ok=False)  # an issue goal is a fix
+        self.run_s("new-goal.py", self.store, "x", "fix", "t", "--issue", "a | b", ok=False)  # would break the header
+        self.run_s("new-goal.py", self.store, "x", "fix", "t", "--issue", ok=False)
+        self.run_s("new-goal.py", self.store, "x", "fix", "t", "--issue", "cards 1317 1038", ok=False)  # not links
+        g = self.run_s("new-goal.py", self.store, "y", "fix", "t", "--issue", "text").splitlines()[0]
+        self.assertIn("issue: text\n", self.read(self.plan(g)))
+
     def test_waiting_minutes(self):
         log = ("E1 09:40 start\nQ1 09:46 base?\nD1 09:46 PR ask (tag: user, from patterns)\n"
                "D2 09:57 main (tag: user)\nE2 10:00 waiting for the user\nE3 10:20 resume\n")
