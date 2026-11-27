@@ -69,7 +69,7 @@ Your progress page is `.claude/mama/<name>/overview.md` inside your project.
 
 Your notes in each project are kept.
 
-**One-line install: automatic.** Once a day, in the background, mama checks for a new version and updates itself; the next session uses it. It leaves the folder alone if you changed files in it. To turn it off, add `"env": { "MAMA_AUTO_UPDATE": "0" }` to `~/.claude/settings.json`.
+**One-line install: automatic.** Once a day, in the background, mama checks for a new version and updates itself; the next session uses it. It leaves the folder alone if you changed files in it. To turn it off, set `auto_update: off` in `~/.claude/mama/settings.yml`.
 
 To update right away, run the install line again, then restart Claude Code:
 
@@ -163,19 +163,26 @@ It stops with nothing changed if `settings.json` isn't valid JSON, and refuses t
 ### Where things live
 
 - **In each project:** `.claude/mama/` holds an `overview.md` (for you), plus `plan.md` and `log.md` (for mama) per piece of work, `doc.html` when you ask for `/mama doc` (also published as a private claude.ai page when Claude Code can), and `profile.md` and `lessons.md` for the project. `/mama done` moves a finished goal's folder into `.archive/`. mama keeps these out of git automatically.
-- **Your machine:** `~/.claude/mama/patterns.md`, how you like to work (you can edit it; the version before mama's last change is kept as `patterns.md.bak`), and `activity.log`, which records which session wrote to which piece of work. It decides which work the hooks treat as a session's own, and cost counts the sessions recorded there (plus a transcript scan only for work started before `activity.log` existed).
+- **Your machine:** `~/.claude/mama/settings.yml`, your settings (below); `~/.claude/mama/patterns.md`, how you like to work (you can edit it; the version before mama's last change is kept as `patterns.md.bak`), and `activity.log`, which records which session wrote to which piece of work. It decides which work the hooks treat as a session's own, and cost counts the sessions recorded there (plus a transcript scan only for work started before `activity.log` existed).
 - **The skill:** `SKILL.md` (the flow, loaded on every `/mama`), `rules/` (read at the step that needs them), `scripts/`, `hooks/`, `templates/`.
 
-### Settings you may want to change
+### Settings
 
-- **Models by role:**
-  - supervision (the main thread) and operation (research, checks, reviews, docs): Opus;
-  - planning: Fable;
-  - code writing: Sonnet.
+Everything you can change is in one file, `~/.claude/mama/settings.yml`. mama creates it with every setting at its default and a comment on each. Edit a value and the next `/mama` turn uses it; delete a line to go back to the default. Updates never overwrite it, and a value mama can't read is ignored and named at the start of the next goal.
 
-  Every agent runs at `effort: medium`. The table is in `rules/agents.md`. `/mama` turns run on Opus through `model: opus` in `SKILL.md`. If a later turn runs on another model, the Stop hook tells you to type `/model opus`. To expect another model, set `MAMA_SUPERVISOR` (for example `fable`); set it empty to turn the note off.
-- **Agents at once:** up to 8 that build (fewer if CPU or memory is short) and 8 read-only, set in `scripts/resources.py`.
-- **Budgets:** S up to 300k tokens, M up to 1M, L a number with a unit you set (`L 800k`, `L 1.5M`). The references in `rules/planning.md` come from real runs on one project; yours are learned in `lessons.md`.
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `supervisor` | `opus` | Model of the main thread. `/mama` turns start on Opus; when a turn runs on another model, the Stop hook tells you to type `/model <it>` (`off`: no note). |
+| `planner` · `coder` · `operator` | `fable` · `sonnet` · `opus` | Models for drafting plans · writing code · research, checks, reviews and docs. |
+| `effort` | `medium` | Effort of every agent. |
+| `build_agents` · `read_agents` | `8` · `8` | Most agents at once that build, and that only read. |
+| `cores_per_agent` · `ram_per_agent_gb` | `2` · `1.5` | What each building agent needs. Before each start mama measures CPU load and free memory: when the machine is busy, ready work waits while running agents finish, and more start when it frees up. |
+| `auto_raise` | `1.5x` | At 70% of the budget, raise it once by itself to approved × this (`1x`: always ask; up to `2x`). |
+| `hunt_rounds_quick` · `_standard` · `_full` | `1` · `1` · `2` | Bug-hunt rounds before mama asks whether to deliver. |
+| `quick_tokens` · `quick_minutes` | `300k` · `30` | Past either, a quick goal is offered to continue as a full one. |
+| `auto_update` | `on` | The daily background update of a one-line install. |
+
+Budget sizes: S up to 300k tokens, M up to 1M, L a number with a unit you set at approval (`L 800k`, `L 1.5M`). The references in `rules/planning.md` come from real runs on one project; yours are learned in `lessons.md`.
 
 ### Not supported
 

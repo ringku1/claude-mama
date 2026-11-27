@@ -2,20 +2,20 @@
 
 ## Models
 
-Each role has one model. The user's own instructions win over this table.
+Each role has one model, set in the user's `~/.claude/mama/settings.yml` (default in the table). `new-goal.py` and `resources.py` print the ones in force: use those. The user's own instructions win over both.
 
-| Role | Model | Who |
+| Role | Setting (default) | Who |
 | --- | --- | --- |
-| Supervision | Opus | You, the main thread: research synthesis, questions, dispatch, verify, record, commit, deliver. `/mama` turns run on Opus (`SKILL.md` frontmatter). A later turn on another model gets a Stop-hook note telling the user to type `/model opus`. |
-| Planning | Fable | One planner agent drafts the plan of a standard or full goal, or of a change that adds 3+ steps (Planner, below). |
-| Code writing | Sonnet | Agents for `build` and `fix` steps, fix rounds, test-writing agents, and the hunt's fixes. |
-| Operation | Opus | Research lenses, `research`, `document`, `decide` and `release` step agents, checkers and test agents that check without fixing, the expectations check, re-verifying findings, and doc lenses and the doc page. |
+| Supervision | `supervisor` (Opus) | You, the main thread: research synthesis, questions, dispatch, verify, record, commit, deliver. `/mama` turns start on Opus (`SKILL.md` frontmatter). A turn on another model than the setting gets a Stop-hook note telling the user to type `/model <it>`. |
+| Planning | `planner` (Fable) | One planner agent drafts the plan of a standard or full goal, or of a change that adds 3+ steps (Planner, below). |
+| Code writing | `coder` (Sonnet) | Agents for `build` and `fix` steps, fix rounds, test-writing agents, and the hunt's fixes. |
+| Operation | `operator` (Opus) | Research lenses, `research`, `document`, `decide` and `release` step agents, checkers and test agents that check without fixing, the expectations check, re-verifying findings, and doc lenses and the doc page. |
 
-Every spawn sets `model` from this table and `effort: "medium"`. Read-only agents also set `subagent_type: Explore`. Your own small work stays with you, whatever its role: a tiny step, a trivial fix, a quick goal's 1-3 steps. A spawn costs 14–36k tokens before it works, more than that work.
+Every spawn sets `model` from its role's setting and `effort` from `effort` (default `"medium"`). Read-only agents also set `subagent_type: Explore`. Your own small work stays with you, whatever its role: a tiny step, a trivial fix, a quick goal's 1-3 steps. A spawn costs 14–36k tokens before it works, more than that work.
 
 ## Planner
 
-After the playback is confirmed, spawn one planner in the foreground: `subagent_type: Plan`, `model: "fable"`, `effort: "medium"`. Brief, ≤ ~150 words:
+After the playback is confirmed, spawn one planner in the foreground: `subagent_type: Plan`, `model:` the `planner` setting (default `model: "fable"`), `effort:` the `effort` setting. Brief, ≤ ~150 words:
 
 ```
 Goal (1 line) · tier · repo/worktree: <absolute path> (read-only)
@@ -37,9 +37,10 @@ Then check the draft against `rules/planning.md` → Validate before showing, fi
 
 ## Concurrency
 
-Before dispatching, run `scripts/resources.py <ready steps> <store> <own slug>` and fill both limits it prints:
-- `limit=N`, agents that edit and build: min(ready, cores ÷ 2 (halved if load is high), free RAM GB ÷ 1.5, 8) minus steps other goals are running;
-- `read_limit=M`, read-only agents (research, review, test design): min(ready, 8).
+Load decides how many agents run. Before every dispatch or refill, run `scripts/resources.py <ready steps> <store> <own slug>`; it measures CPU load and free memory now:
+- `start=N`: editing agents to start now — `limit` (min of ready, cores ÷ `cores_per_agent` (halved under high load), free RAM ÷ `ram_per_agent_gb`, `build_agents`, minus other goals' running steps) less this goal's steps in progress. Start exactly that many.
+- `start=0` with a `hold:` line: the machine is busy. Start nothing; the ready steps stay `todo` and the running ones finish (never stop an agent to free the machine — its work is lost). Run `resources.py <ready> <store> <slug> --wait` as a background command (one at a time) and log `E wait machine busy`; when it exits, or an agent returns, check again and start what it allows. So the count shrinks while the machine is busy and grows back when it frees up.
+- `read_limit=M`: read-only agents (research, review, test design; no local load): min(ready, `read_agents`).
 
 - Heavy verifies (full build, e2e) and anything touching shared services run one at a time across all goals: `scripts/lock.py <store>/.heavy.lock <cmd>`.
 - All agents of a goal work in the goal's worktree (absolute path in the brief).

@@ -16,7 +16,7 @@ no goal — the hooks never read transcripts to guess ownership.
 - precompact:   logs `E compaction` in this session's open goal (not recorded as a write) and
                 tells the summary to keep it (slug, paths).
 - every mode:   at most once a day starts scripts/self-update.py in the background (git installs;
-                MAMA_AUTO_UPDATE=0 turns it off).
+                `auto_update: off` in ~/.claude/mama/settings.yml turns it off).
 - sessionstart: (matcher "compact") injects the open goals so the session can re-enter its own.
 - stop:         measures the goal's spend into plan.md (a closed goal's cache is then deleted, also
                 for the session's earlier closed goals);
@@ -48,8 +48,8 @@ no goal — the hooks never read transcripts to guess ownership.
                 Every Stop on an open goal writes <goal>/.heartbeat (`<ISO time> <spend>k`, or `-` when the
                 measure was cut or failed). Loud guards: every caught error is appended to hook-errors.log, and
                 a spend measure that raises is itself a problem ("spend not measured: …").
-                Model note: on an open goal whose turn ran on a model other than the supervisor's (`opus`;
-                MAMA_SUPERVISOR overrides it, empty turns it off; the model of the transcript's last assistant
+                Model note: on an open goal whose turn ran on a model other than the supervisor's (`supervisor:` in
+                settings.yml, default opus; `off` turns it off; the model of the transcript's last assistant
                 message), the user is told once per session and model to type `/model <supervisor>`: a
                 systemMessage, or a line in the block when there is one.
 """
@@ -76,7 +76,6 @@ UPDATE_STAMP = os.path.expanduser("~/.claude/mama/.update-check")
 UPDATE_EVERY = 24 * 3600
 CLOSE_CHECK_RESERVE = 1.0  # seconds of DEADLINE kept for the hook's own measure after the close check
 CLOSE_CHECK_SPEND_MARGIN = 1.5  # the close check's own spend read stops this long before its timeout
-SUPERVISOR = "opus"  # the main thread's model (rules/agents.md → Models)
 MODEL_TAIL = 262144  # bytes read from the transcript's end to find the turn's model
 MIN_WORK = 0.5  # seconds: less than this left before DEADLINE, a close check or a closed goal's measure is skipped
 EVENTS = {"stop": "Stop", "precompact": "PreCompact", "sessionstart": "SessionStart"}  # mode -> settings.json event
@@ -87,6 +86,7 @@ try:
     import clock  # noqa: E402
     import fileio  # noqa: E402
     import log as mama_log  # noqa: E402
+    import settings  # noqa: E402
     IMPORT_ERROR = None
 except Exception as e:  # reported by __main__, so a broken install still exits 0
     IMPORT_ERROR = e
@@ -177,7 +177,6 @@ def read_goal(goal_dir):
 
 
 TIERS = {"quick", "standard", "full"}
-HUNT_CAP = {"quick": 1, "standard": 1, "full": 2}
 
 
 def tier_of(fields):
@@ -355,24 +354,27 @@ def close_problems(plan):
     return (out, partial) if out else (unfinished, True)
 
 
-QUICK_TOKENS, QUICK_MINUTES = 300_000, 30  # past either, a quick goal has outgrown quick mode
+def quick_limits():
+    """(tokens, active minutes) past which a quick goal has outgrown quick mode (settings)."""
+    return settings.get("quick_tokens"), settings.get("quick_minutes")
 
 
 def quick_outgrown(g, spent):
-    """A running quick goal past QUICK_TOKENS or QUICK_MINUTES active, not yet put to the user
+    """A running quick goal past quick_limits() (tokens, or minutes active), not yet put to the user
     (no `D … quick …` decision logged since it started) — offer to continue as a full goal."""
     if g["mode"] != "quick" or g["status"] != "running":
         return False
     log = log_text(g["plan"])
     if re.search(r"^D\d+ \S+ .*\bquick\b", log, re.M):
         return False
-    if spent is not None and spent >= QUICK_TOKENS:
+    max_tokens, max_minutes = quick_limits()
+    if spent is not None and spent >= max_tokens:
         return True
     cc = _load("mama_close_check", "close-check.py")
     with open(g["plan"], encoding="utf-8") as f:
         start = clock.start_of(f.read(3000))
     total = cc.actual_minutes(log, start)
-    return total is not None and total - cc.waiting_minutes(log, start) >= QUICK_MINUTES
+    return total is not None and total - cc.waiting_minutes(log, start) >= max_minutes
 
 
 
@@ -388,7 +390,7 @@ def hunt_capped(g):
     if not by_round:
         return None
     k = max(by_round)
-    cap = HUNT_CAP[g["tier"]]
+    cap = settings.hunt_cap(g["tier"])
     if k < cap or not by_round[k]:
         return None
     with open(g["plan"], encoding="utf-8") as f:
@@ -549,7 +551,7 @@ def turn_model(transcript):
 
 def model_note(inp, g):
     """A note for the user when this turn didn't run on the supervisor's model, once per session and model."""
-    want = os.environ.get("MAMA_SUPERVISOR", SUPERVISOR).strip().lower()
+    want = settings.get("supervisor")
     if not want or g["status"] not in OPEN:
         return None
     model = turn_model(inp.get("transcript_path") or "")
@@ -627,7 +629,7 @@ def stop(inp, g):
     try:
         if not cut and quick_outgrown(g, spent):
             problems.append(
-                f"This quick goal has outgrown quick mode (past {QUICK_TOKENS // 1000}k tokens or {QUICK_MINUTES} "
+                f"This quick goal has outgrown quick mode (past {quick_limits()[0] // 1000}k tokens or {quick_limits()[1]} "
                 "active minutes). Tell the user and ask: continue as a full goal (set mode checkpointed/autonomous "
                 "and a budget; the close check then asks for everything) or keep it quick — log the answer as "
                 "`D … quick … (tag: user)`.")
@@ -727,8 +729,8 @@ def stop(inp, g):
 
 def maybe_self_update():
     """At most once a day, start scripts/self-update.py detached (it checks everything else and
-    updates a git install). Off with MAMA_AUTO_UPDATE=0; plugin installs update through Claude Code."""
-    if os.environ.get("MAMA_AUTO_UPDATE", "1") == "0" or os.environ.get("CLAUDE_PLUGIN_ROOT"):
+    updates a git install). Off with `auto_update: off` in settings.yml; plugin installs update through Claude Code."""
+    if not settings.get("auto_update") or os.environ.get("CLAUDE_PLUGIN_ROOT"):
         return
     try:
         if datetime.datetime.now().timestamp() - os.path.getmtime(UPDATE_STAMP) < UPDATE_EVERY:

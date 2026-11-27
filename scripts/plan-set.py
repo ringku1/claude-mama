@@ -64,6 +64,7 @@ import activity  # noqa: E402
 import clock  # noqa: E402
 import fileio  # noqa: E402
 import overview  # noqa: E402
+import settings  # noqa: E402
 import spend  # noqa: E402
 from estimate import FINISHED, expand, fmt, size_for, split_row, summary, tokens_likely  # noqa: E402
 
@@ -314,7 +315,7 @@ def guard_header(path, lines, updates):
     if first_go and mode != "quick" and size:
         guard_floor(lines, path, size, log)
     if first_go and size and "auto-raise" not in updates and header_value(lines, "auto-raise") in ("", "—"):
-        updates["auto-raise"] = "1.5x"  # rules/loop.md → Budget: the Stop hook may raise once, to approved × 1.5
+        updates["auto-raise"] = settings.get("auto_raise")  # rules/loop.md → Budget: the Stop hook may raise once
     guard_budget(path, lines, updates, log, first_go or prev in ("planning", ""))
     if first_go and not re.search(r"^E\d+ \S+ approved:", log, re.M):  # overview.py's "Plan approved" row
         raise_ = updates.get("auto-raise", header_value(lines, "auto-raise")) or "—"

@@ -5,7 +5,7 @@
 - **Worktree:** also for research goals that commit a deliverable; on the goal's branch, recorded in the plan header. Prefix shell commands with `cd <worktree> &&`; use absolute paths for file tools. Research-only goals work read-only in the main checkout.
 - **Shared files** (`profile.md`, `lessons.md`, `info/exclude`, `patterns.md`): create only if absent (`set -C`), add exclude lines only if missing, append/edit under `scripts/lock.py <store>/.shared.lock` (`~/.claude/mama/.patterns.lock` for patterns).
 - **Heavy runs:** verifies touching shared services (database, Redis), every full gate, builds and e2e run under `scripts/lock.py <store>/.heavy.lock <cmd>` (shell syntax in `bash -c '…'`).
-- **Agent limit:** `scripts/resources.py <ready> <store> <own slug>` subtracts other goals' running steps.
+- **Agent limit:** `scripts/resources.py <ready> <store> <own slug>` measures load and subtracts other goals' running steps and this goal's own (`rules/agents.md` → Concurrency).
 - **`git fetch` / `git push`** run as `git -C <main checkout> ...` (refs are shared with the worktree; works for any remote URL).
 - **Same branch, two goals:** a branch is checked out only once, so the second goal shares the first's worktree and runs after it, never in parallel. Both overviews say one push carries both goals' commits; never push one goal's commits while the other has uncommitted work in the tree.
 
@@ -40,7 +40,7 @@ Waiting time is logged so estimates use active time: `plan-set --header status=w
   - is `done` while the close check fails.
 
   It blocks when a problem appears or the list changes, never twice on an identical list. Hook failures never block; they go to `~/.claude/mama/hook-errors.log`. Each Stop on an open goal writes `<goal>/.heartbeat` (time + spend).
-  When a turn of an open goal ran on a model other than Opus (`MAMA_SUPERVISOR` overrides it), it tells the user once per session and model to type `/model opus`.
+  When a turn of an open goal ran on a model other than the `supervisor` setting (default Opus), it tells the user once per session and model to type `/model <it>`.
 - `cleanup.py` (`/mama done`): refuses a goal that isn't done or aborted; deletes only work that is safe elsewhere (`rules/delivery.md` → Done).
 
 ## Learning the user

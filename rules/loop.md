@@ -21,7 +21,7 @@ Worker → proof → output:
 
 ## Cycle
 
-1. **Dispatch** every ready step (deps passed, not just started; owners free) at once, up to the limits from `scripts/resources.py <ready> <store> <slug>`, as background Agent calls in one message. Status `running`; log one `dispatch` line naming them all. Refill as each returns.
+1. **Dispatch** every ready step (deps passed, not just started; owners free) at once, as many as `scripts/resources.py <ready> <store> <slug>` says to `start` now (it follows CPU and memory; `start=0` → hold, `rules/agents.md` → Concurrency), as background Agent calls in one message. Status `running`; log one `dispatch` line naming them all. Refill as each returns, checking again first.
 2. **Self-check**: the worker runs the cheapest checks on touched files (format, typecheck) before handing off.
 3. **Verify**: run the step's verify (and checker, if needed) while other agents work; independent verifies run as parallel background commands, heavy ones queue on the lock. Status `testing`.
 4. **Pass** → commit (`rules/delivery.md`), then one call: `step.py <plan> S3 done "<evidence, covered files>" --commit <sha> [--crit C2="<evidence>"]` — row status and stamps, notes, the `E` line, criterion evidence (pre-delivery reads it from the Criteria table), overview block. Same call for every status change: `running`, `testing`, `fixing "<failing line>"`, `unverified "<what didn't run>"`.
@@ -34,7 +34,7 @@ Worker → proof → output:
 
 ## Bug hunt — capped by tier
 
-Starts when every build and fix step is done, before the pre-delivery gate; covers the goal's whole change. **Cap** (rounds): full 2, standard 1, quick 1.
+Starts when every build and fix step is done, before the pre-delivery gate; covers the goal's whole change. **Cap** (rounds): the `hunt_rounds_<tier>` setting (default full 2, standard 1, quick 1).
 
 **One round** (k = 1, 2, …), both in parallel:
 - **Review**: built-in `/code-review <level> <goal branch>` (Skill tool). Round 1: `high` on the goal's changes since its base (quick: `low`). Round 2+: `low` on only the fix commits since the last round, plus the code they call.
@@ -60,7 +60,7 @@ Starts when every build and fix step is done, before the pre-delivery gate; cove
 ## Guards
 
 - **Scope**: anything outside the goal becomes a `parked` line (`plan-set.py <plan> P+ "text=…"`), not work. That includes existing code breaking a repo rule, unless the goal is about it; new code follows the rules.
-- **Budget**: mandatory; measured, not estimated. At approval set `budget=` to cover the **tokens likely** plan-set prints (S 300k, M 1M, else `L <n>k|M`; smaller is refused unless `D budget … (tag: user)` accepts it) and `auto-raise=1.5x` (the user may pick 1x–2x; `1x` = always ask). The Stop hook writes real spend (main thread + this goal's subagents, from the transcripts) into the plan header at every turn end. Every step update prints `budget: <pct>% of <ceiling>`, with a WARNING from 70% — read it. At 70% of the ceiling:
+- **Budget**: mandatory; measured, not estimated. At approval set `budget=` to cover the **tokens likely** plan-set prints (S 300k, M 1M, else `L <n>k|M`; smaller is refused unless `D budget … (tag: user)` accepts it) with `auto-raise` (default: the `auto_raise` setting, which plan-set fills in; the user may pick 1x–2x; `1x` = always ask). The Stop hook writes real spend (main thread + this goal's subagents, from the transcripts) into the plan header at every turn end. Every step update prints `budget: <pct>% of <ceiling>`, with a WARNING from 70% — read it. At 70% of the ceiling:
   - first time, ceiling below approved × auto-raise → the Stop hook raises it to approved × auto-raise itself and logs `D budget auto-raised to <size> (tag: auto)`; mention it in the overview's next `U` line and continue.
   - after that → stop dispatching, status `waiting`, ask: continue / cut scope / stop. On continue, raise once (`--header budget='L <n>k|M'`) to measured spend + remaining estimate + 30%, never in small steps that re-ask every turn. **Autonomous** with the rest already in the approved plan may instead raise it itself up to 2× `approved:` (`D budget raised to … (tag: auto)`); plan-set refuses past 2× without `D budget … (tag: user)`.
 - **Stop at done**: all criteria evidenced → deliver. No polish beyond the criteria.

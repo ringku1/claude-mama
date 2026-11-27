@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import clock  # noqa: E402
 import estimate  # noqa: E402
 import fileio  # noqa: E402,F401  (UTF-8 output)
+import settings  # noqa: E402
 
 OPEN_STEP = {"todo", "running", "testing", "fixing", "blocked"}
 FINISHED_STEP = {"done", "unverified"}  # unverified: verify couldn't run here; finished, needs the user's acceptance
@@ -149,7 +150,6 @@ HUNT = re.compile(r"^E\d+ \S+ hunt (\d+|none):(.*)$", re.M)  # a round's result;
 PUSH = re.compile(r"^E\d+ \S+ push(ed)?\b", re.M)
 DELIVER = re.compile(r"^D\d+ \S+ .*deliver with known issues.*tag: user", re.M)
 EXTRA = re.compile(r"^D\d+ \S+ hunt: extra round.*tag: user", re.M)
-HUNT_CAP = {"quick": 1, "standard": 1, "full": 2}
 CI = re.compile(r"^E\d+ \S+ ci (?:\S+: )?(green|red|pending|none)\b(.*)$", re.M)
 CI_RED_OK = re.compile(r"^D\d+ \S+ .*ci: deliver with red CI.*tag: user", re.M)
 BRANCH_DONE = re.compile(r"^E\d+ \S+ branch (?:deleted|kept)\b", re.M)
@@ -195,7 +195,7 @@ def tier_of(head):
     """The plan's tier: `tier:` in the header; without one (goals from before tiers) `mode: quick`
     is quick and anything else full."""
     tier = head.get("tier", "")
-    if tier in HUNT_CAP:
+    if tier in ("quick", "standard", "full"):
         return tier
     return "quick" if head.get("mode") == "quick" else "full"
 
@@ -203,7 +203,7 @@ def tier_of(head):
 def hunt_problems(log, head, tier, start=None):
     """Code goals close only after a bug hunt (rules/loop.md → Bug hunt): each round names its
     method (`/code-review …`; round 1 high on a full or standard goal, low will do after it and on
-    a quick goal); rounds past the tier's cap (HUNT_CAP) each follow a `D hunt: extra round …
+    a quick goal); rounds past the tier's cap (settings hunt_rounds_<tier>) each follow a `D hunt: extra round …
     (tag: user)` logged since the round before; the last round has 0 real bugs (trade-offs aren't
     real), or the user chose to deliver with known issues after it (quick goals skip this); and the
     last push comes after the last hunt, so what was delivered was hunted. Order is by when things
@@ -229,7 +229,7 @@ def hunt_problems(log, head, tier, start=None):
                    "`/code-review high` (later rounds and quick goals may use low)")
     key = line_clock(log, start)
     extras = [key(m) for m in EXTRA.finditer(log)]
-    cap, prev, seen = HUNT_CAP[tier], None, set()
+    cap, prev, seen = settings.hunt_cap(tier), None, set()
     for h in rounds:  # each round once, by its first line: a round may be logged twice (found, then fixed)
         if h.group(1) in seen:
             continue

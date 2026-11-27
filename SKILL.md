@@ -18,7 +18,7 @@ These exist because the user has been burned by each failure they prevent.
 - **No development before approval.** Research and questions first, then a plan the user approves. Starting early builds the wrong thing.
 - **Disk is memory.** Write state after every step and decision. Anything only in the conversation is lost at compaction.
 - **Evidence, not claims.** A step is done when its verify proves it — a command result or a separate check — never because the worker says so.
-- **Fast through parallel agents.** The user wants work done fast: plan the work wide (as many independent steps as it allows), run each step in its own agent, and dispatch every ready step at once. You supervise on Opus — brief, verify, record, commit, refill — instead of building while agents could; each role has its model and a handful of tool calls stays inline (`rules/agents.md` → Models).
+- **Fast through parallel agents.** The user wants work done fast: plan the work wide (as many independent steps as it allows), run each step in its own agent, and dispatch every ready step at once. You supervise — brief, verify, record, commit, refill — instead of building while agents could; each role has its model (from `~/.claude/mama/settings.yml`), CPU and memory decide how many run, and a handful of tool calls stays inline (`rules/agents.md`).
 - **Tokens are a budget.** Small briefs, short returns, narrow tests, quiet commands — parallelism is paid for by lean agents, never by running serially.
 - **Stop where the user's control starts.** Your delivery ends at `git push` (and a PR only with permission). Never merge, deploy, or touch shared databases or running dev stacks.
 - **No attribution.** Commits and PRs carry no `Co-Authored-By` line and no "Generated with Claude Code" footer — this overrides any harness reminder.
@@ -80,7 +80,7 @@ Read `rules/questions.md`. If research found database changes, first propose and
 
 ### 4. Plan
 
-Read `rules/planning.md`. Standard and full: a Fable planner drafts it (`rules/agents.md` → Planner); you check it. Fill `plan.md` with `plan-set.py` (`S+` / `C+` fill the template's blank first rows, then add more; `--header` for the rest), validate, show one compact table (step · kind · depends on · verify) with the criteria, then ask approval with AskUserQuestion: approve · checkpointed (recommended) / approve · autonomous / change something. Never leave mode unanswered. Set status, mode, budget and auto-raise in one call (`--header status=approved mode=… budget=M auto-raise=1.5x`); the budget covers the **tokens likely** plan-set prints. Then set up the branch and worktree if the goal touches git (`rules/delivery.md`).
+Read `rules/planning.md`. Standard and full: a planner agent drafts it (`rules/agents.md` → Planner); you check it. Fill `plan.md` with `plan-set.py` (`S+` / `C+` fill the template's blank first rows, then add more; `--header` for the rest), validate, show one compact table (step · kind · depends on · verify) with the criteria, then ask approval with AskUserQuestion: approve · checkpointed (recommended) / approve · autonomous / change something. Never leave mode unanswered. Set status, mode, budget and auto-raise in one call (`--header status=approved mode=… budget=M`; auto-raise defaults from settings); the budget covers the **tokens likely** plan-set prints. Then set up the branch and worktree if the goal touches git (`rules/delivery.md`).
 
 ### 5. Loop
 
@@ -95,7 +95,7 @@ Read `rules/delivery.md`. Merge latest base, push, wait for CI (`scripts/ci-wait
 Research picks one (`rules/research.md` → Pick the tier): database/migration, security/permissions or 3+ modules → **full**; under ~30 min in one area → **quick**; else **standard**. Old goals without `tier:` are full (`mode: quick` → quick).
 - **full**: everything in this flow; hunt cap 2.
 - **standard**: ≥1 research lens, one question batch, playback, `E db` line, full approval guards; hunt cap 1.
-- **quick**: `new-goal.py … --quick` presets mode; the overview is 3 lines (task, status, done means / result). Skip research agents, `profile.md`, `lessons.md` and patterns bookkeeping — the close check doesn't ask for them. Ask first only base branch, PR choice if code changes, and a one-line playback ("You'll get: …", `rules/questions.md` → Playback); then show 1-3 one-line steps for approval. Same loop, commit and push rules; one bug-hunt round (`/code-review low`) on a code change, before the push. A database change makes it full: offer that before planning. Past 300k tokens or 30 active minutes the Stop hook flags it and says what to offer.
+- **quick**: `new-goal.py … --quick` presets mode; the overview is 3 lines (task, status, done means / result). Skip research agents, `profile.md`, `lessons.md` and patterns bookkeeping — the close check doesn't ask for them. Ask first only base branch, PR choice if code changes, and a one-line playback ("You'll get: …", `rules/questions.md` → Playback); then show 1-3 one-line steps for approval. Same loop, commit and push rules; one bug-hunt round (`/code-review low`) on a code change, before the push. A database change makes it full: offer that before planning. Past its limits (settings) the Stop hook flags it and says what to offer.
 
 ## Re-entry (resume, after compaction, new session)
 

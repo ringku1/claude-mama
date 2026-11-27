@@ -1,0 +1,34 @@
+# mama settings: every setting you can change, in one file.
+# Edit a value, save, and the next /mama turn uses it. Delete a line to go back to its default.
+# Updates never overwrite this file. A value mama can't read is ignored (default used) and named
+# at the start of the next goal.
+
+# Models by role: opus, sonnet, fable or haiku (or a full model id).
+supervisor: opus      # the main thread. /mama turns start on Opus; when a turn runs on another
+                      # model than this, the Stop hook tells you to type /model <it>. off = no note.
+planner: fable        # drafts the plan of standard and full goals
+coder: sonnet         # writes code: build and fix steps, fix rounds, test writing
+operator: opus        # research, checks, reviews, docs
+effort: medium        # every agent: low, medium, high, xhigh or max
+
+# Agents at once. Before each start mama measures CPU load and free memory: when the machine is
+# busy, ready work waits and running agents finish; when it frees up, more start.
+build_agents: 8       # most agents that edit and build at once
+read_agents: 8        # most read-only agents at once (research, review)
+cores_per_agent: 2    # CPU cores each building agent gets (halved again under high load)
+ram_per_agent_gb: 1.5 # free memory each building agent needs, in GB
+
+# Budget
+auto_raise: 1.5x      # at 70% of the budget, raise it once by itself to approved × this (1x = always ask; up to 2x)
+
+# Bug hunt: review rounds before mama asks you whether to deliver
+hunt_rounds_quick: 1
+hunt_rounds_standard: 1
+hunt_rounds_full: 2
+
+# Quick goals: past either, mama offers to continue as a full goal
+quick_tokens: 300k
+quick_minutes: 30
+
+# Updates (one-line install): check once a day and update in the background
+auto_update: on

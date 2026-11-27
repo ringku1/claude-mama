@@ -5,7 +5,7 @@ once a day (hooks/mama-hook.py → maybe_self_update); it never prints and never
 Usage: self-update.py [<skill folder>]   # default: the folder this script is in
 
 Does nothing unless the folder is mama's own git checkout (not a plugin copy, not a worktree), on
-`main` with an upstream, with no local changes, and MAMA_AUTO_UPDATE isn't 0. Then it fetches,
+`main` with an upstream, with no local changes, and `auto_update` is on (~/.claude/mama/settings.yml). Then it fetches,
 fast-forwards to the upstream, and — when that brought new commits — re-runs install.py so the
 hook registration follows the release. Errors go to ~/.claude/mama/hook-errors.log.
 """
@@ -13,6 +13,9 @@ import datetime
 import os
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import settings  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 ERRORS = os.path.expanduser("~/.claude/mama/hook-errors.log")
@@ -26,7 +29,7 @@ def git(root, *args):
 
 def update(root):
     """True when new commits were fast-forwarded in; False when there was nothing to do or it was skipped."""
-    if os.environ.get("MAMA_AUTO_UPDATE", "1") == "0" or not os.path.isdir(os.path.join(root, ".git")):
+    if not settings.get("auto_update") or not os.path.isdir(os.path.join(root, ".git")):
         return False
     if git(root, "symbolic-ref", "--short", "HEAD") != "main" or git(root, "rev-parse", "--abbrev-ref", "@{upstream}") is None:
         return False

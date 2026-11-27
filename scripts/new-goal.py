@@ -18,6 +18,7 @@ import datetime, os, re, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fileio  # noqa: E402
 import overview  # noqa: E402
+import settings  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TPL = os.path.join(HERE, "..", "templates")
@@ -127,6 +128,7 @@ def main():
     print(goal)
     if rules and not quick:
         print("Overview rules:" + rules.group(1).rstrip())
+    print(settings.summary())
 
 
 if __name__ == "__main__":
