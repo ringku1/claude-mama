@@ -4,13 +4,13 @@ Map every branch of the work before asking anything; a case found mid-run costs 
 
 ## Lenses
 
-Read `rules/agents.md`, then dispatch the **research lenses** as read-only agents in one message (`read_limit`). Meanwhile read yourself the repo rules, `~/.claude/mama/patterns.md` (learned lines only), this repo's `<store>/patterns.md` if any (it wins here), `lessons.md` and `profile.md` (create it if absent), and run the overlap check below.
+Read `rules/agents.md` and `profile.md` → Map (give lenses its lines as Already known; they cite code, not the map), then dispatch the **research lenses** as read-only agents in one message (`read_limit`). Meanwhile read yourself the repo rules, `~/.claude/mama/patterns.md` (learned lines only), this repo's `<store>/patterns.md` if any (it wins here), `lessons.md` and `profile.md` (create it if absent), and run the overlap check below.
 
 | Lens | Finds |
 | ---- | ----- |
 | **Exists & precedent** | Whether it (or most of it) exists, shrinking or changing the goal; the closest similar feature end to end, as the template. |
 | **Architecture & reach** | Every layer and module touched: data (tables, migrations, existing rows), API (routes, services, permissions, jobs, cache, events), web (routes, screens, shared components, generated clients). Every caller or consumer of what changes, by search. The **database changes** needed (tables, columns, indexes, constraints, migrations, backfills, deletes), or none. |
-| **Cases** | Every branch to handle: entity variants, roles and permissions, states and transitions, tenancy, empty / limits / errors, concurrency, existing data, i18n; each with how the code handles it today, or "unknown". |
+| **Cases** | Every branch to handle: entity variants, roles and permissions, states and transitions, tenancy, empty / limits / errors, concurrency, existing data, i18n; per input its valid and invalid classes and boundaries (0, 1, limit, limit+1); per pair of conditions the code branches on together (role × state), each combination it treats differently — never the full cross-product. Each with how the code handles it today, or "unknown". |
 | **Rules & proof** | Applicable repo rules, skills, enforcement tests; how this area is tested and what tests need (DB env, fixtures). |
 | **Design** (UI work) | The design screen(s): regions, states, copy; what the input asks for that the design lacks, and the reverse. |
 
@@ -39,7 +39,7 @@ A review, audit or "check X" goal with no stated outcome (report only or fixes t
 
 ## Size and record
 
-Economy matters as much as coverage: standard gets one or two lenses; a big area, more agents split by module. Merge the returns yourself: findings → `F` lines (tag what you checked `verified`), each case → an `F … case:` line, each needed database change → an `F … db:` line, then one `E research: <n> findings, <m> cases, <k> open` line. Spot-check what the plan rests on; a recommendation resting on code is checked feasible (file:line or a quick probe) or marked "unproven". Open cases feed the questions; the plan covers every case. Plan a research step only for what stays open; never re-prove a finding.
+Economy matters as much as coverage: standard gets one or two lenses; a big area, more agents split by module. Merge the returns yourself: findings → `F` lines (tag what you checked `verified`), each case → an `F … case:` line, each needed database change → an `F … db:` line, then one `E research: <n> findings, <m> cases, <k> open` line. New or wrong facts about where areas, tests and precedents live → update `profile.md` → Map (≤15 lines, `at <sha>`). Spot-check what the plan rests on; a recommendation resting on code is checked feasible (file:line or a quick probe) or marked "unproven". Open cases feed the questions; the plan covers every case. Plan a research step only for what stays open; never re-prove a finding.
 
 ## Lens brief (≤ ~200 words)
 

@@ -172,6 +172,12 @@ def token_history(plan_path, last=10):
     return pairs
 
 
+def p80_rate(plan_path, last=10):
+    """p80 (nearest rank) of tokens per step over the last goals; None under 5 records."""
+    r = sorted(t / n for n, t in token_history(plan_path)[-last:])
+    return r[-(-len(r) * 4 // 5) - 1] if len(r) >= 5 else None
+
+
 def token_rate(plan_path, last=10):
     """Median tokens per step over the last goals; (None, 0) under 3 records."""
     r = sorted(t / n for n, t in token_history(plan_path)[-last:])
@@ -186,6 +192,16 @@ def tokens_likely(plan_text, plan_path):
     steps = len([x for x in steps_of(plan_text) if x[3] not in SKIP])
     rate, n = token_rate(plan_path) if plan_path and steps else (None, 0)
     return (steps * rate if rate is not None else None), rate, n
+
+
+def budget_tokens(plan_text, plan_path):
+    """What to size the budget for: live steps × p80 per step with 5+ records, else the median likely value;
+    None without history. (plan-set's refusal still compares against the median.)"""
+    likely, rate, _ = tokens_likely(plan_text, plan_path)
+    if likely is None:
+        return None
+    p80 = p80_rate(plan_path)
+    return likely if p80 is None else max(likely, likely / rate * p80)
 
 
 def size_for(tokens):
@@ -204,14 +220,17 @@ def tokens_line(steps, plan_path, size=None):
     if rate is None:
         return ""
     likely = steps * rate
-    out = f"tokens likely ~{fmt(likely)} ({steps} steps × ~{fmt(rate)} per step, last {n} goals)"
+    out = f"tokens likely ~{fmt(likely)} ({steps} steps × ~{fmt(rate)} per step, last {n} goals"
+    p80 = p80_rate(plan_path)
+    out += (f", p80 ~{fmt(max(steps * p80, likely))})" if p80 is not None else ")")
     try:
         import spend
         cap = spend.ceiling(size) if size else None
     except Exception:
         cap = None
     if cap and cap < likely:
-        out += f" — over the budget size {size}: size it to cover this"
+        want = size_for(max(steps * p80, likely) if p80 is not None else likely)
+        out += f" — over the budget size {size}: size it to cover this (pick budget={want})"
     return out
 
 

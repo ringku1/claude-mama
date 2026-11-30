@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
 """Wait for the CI runs on a pushed commit and report them — a goal is met only when its CI is green.
 
-Usage: ci-wait.py <repo dir> <sha> [--log <log.md>] [--timeout <minutes>]
+Usage: ci-wait.py <repo dir> <sha> [--log <log.md>] [--timeout <minutes>] [--base <branch>] [--no-rerun]
   ci-wait.py <worktree> 1a2b3c4 --log <store>/<slug>/log.md     # run it in the background
 Asks GitHub (`gh run list --commit`) until every run on <sha> has finished, then prints one line and,
 with --log, appends it to the goal's log through log.py:
   ci <sha>: green — 3 runs                                          exit 0
-  ci <sha>: red — test (failure) <url>; …                           exit 1
+  ci <sha>: green (flaky: test) — 3 runs                            exit 0 (red, then green after the one rerun)
+  ci <sha>: red — test (failure) <url> (also red on main as of 2026-11-20); …   exit 1
+  ci <sha>: red — test (failure) <url> (red again after a rerun)    exit 1
   ci <sha>: pending — 2 of 3 runs still running after <m>m          exit 3
   ci none: <why> (no gh, not signed in, no workflows or all of them off, no run started)   exit 0
 When no active workflow in <sha>'s own files runs on a push or PR (`gh workflow list --all`, `on:`),
 it answers at once instead of waiting for a run that won't come.
+On the first red it re-runs the failed runs once (`gh run rerun --failed`) and keeps waiting within the
+same timeout; --no-rerun skips that. With --base <branch>, each red workflow gets `(also red on <branch>
+as of <date>)` or `(green on <branch>)` from that branch's latest finished run of it (nothing if unknown).
 MAMA_CI_POLL (seconds between asks, default 15) and MAMA_CI_APPEAR (seconds to wait for a first run,
 default 120) are for tests.
 """
@@ -138,7 +143,44 @@ def full_sha(repo, sha):
     return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else sha
 
 
-def verdict(repo, sha, timeout_min=30):
+def rerun(repo, run_id):
+    """Ask GitHub to re-run the failed jobs of a run; True when it accepted."""
+    gh = shutil.which("gh")
+    if not gh or not run_id:
+        return False
+    try:
+        r = subprocess.run([gh, "run", "rerun", str(run_id), "--failed"], cwd=repo,
+                           capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0
+
+
+def base_note(repo, base, workflow):
+    """` (also red on <base> as of <date>)` or ` (green on <base>)` from the base branch's latest finished
+    run of <workflow>; empty when that can't be told."""
+    gh = shutil.which("gh")
+    if not gh or not base:
+        return ""
+    try:
+        r = subprocess.run([gh, "run", "list", "--branch", base, "--workflow", workflow, "--status", "completed",
+                            "-L", "1", "--json", "conclusion,createdAt"],
+                           cwd=repo, capture_output=True, text=True, timeout=60)
+        found = json.loads(r.stdout or "[]") if r.returncode == 0 else []
+        last = found[0] if isinstance(found, list) and found else {}
+    except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError, KeyError):
+        return ""
+    if not isinstance(last, dict):
+        return ""
+    if last.get("conclusion") in PASS:
+        return f" (green on {base})"
+    if last.get("conclusion") in ("failure", "timed_out", "startup_failure"):
+        day = str(last.get("createdAt", ""))[:10]
+        return f" (also red on {base} as of {day})" if re.fullmatch(r"\d{4}-\d\d-\d\d", day) else ""
+    return ""
+
+
+def verdict(repo, sha, timeout_min=30, base=None, auto_rerun=True):
     poll = float(os.environ.get("MAMA_CI_POLL", "15"))
     appear = float(os.environ.get("MAMA_CI_APPEAR", "120"))
     start = time.time()
@@ -149,6 +191,7 @@ def verdict(repo, sha, timeout_min=30):
     if off:
         return 0, f"ci none: {off}"
     switched_off = {f.get("name") for f in flows or [] if f.get("state") != "active"}
+    rerun_ids, rerun_names, rerun_at, seen_open, tried = set(), [], 0.0, set(), False
     while True:
         found = runs(repo, full)
         if isinstance(found, str):
@@ -160,12 +203,31 @@ def verdict(repo, sha, timeout_min=30):
                 return 0, f"ci none: no CI run started for {short} within {round(appear)}s"
         else:
             open_ = [r for r in found if r.get("status") != "completed"]
+            seen_open.update(r.get("databaseId") for r in open_)
             if not open_:
                 bad = [r for r in found if r.get("conclusion") not in PASS]
                 if bad:
-                    return 1, f"ci {short}: red — " + "; ".join(
-                        f"{r.get('workflowName', '?')} ({r.get('conclusion')}) {r.get('url', '')}".strip() for r in bad)
-                return 0, f"ci {short}: green — {len(found)} run{'s' if len(found) != 1 else ''}"
+                    if auto_rerun and not tried:  # the one rerun for flakes
+                        tried = True
+                        ok = [r for r in bad if rerun(repo, r.get("databaseId"))]
+                        if ok:
+                            rerun_ids = {r.get("databaseId") for r in ok}
+                            rerun_names = [r.get("workflowName", "?") for r in ok]
+                            rerun_at = time.time()
+                            time.sleep(poll)
+                            continue
+                    elif any(r.get("databaseId") in rerun_ids and r.get("databaseId") not in seen_open
+                             for r in bad) and time.time() - rerun_at < appear:
+                        time.sleep(poll)  # GitHub still shows the old result: the rerun hasn't started yet
+                        continue
+                    parts = []
+                    for r in bad:
+                        name = r.get("workflowName", "?")
+                        part = f"{name} ({r.get('conclusion')}) {r.get('url', '')}".strip()
+                        parts.append(part + (base_note(repo, base, name) if base else ""))
+                    return 1, f"ci {short}: red — " + "; ".join(parts) + (" (red again after a rerun)" if rerun_ids else "")
+                flaky = f" (flaky: {', '.join(dict.fromkeys(rerun_names))})" if rerun_ids else ""
+                return 0, f"ci {short}: green{flaky} — {len(found)} run{'s' if len(found) != 1 else ''}"
             if waited >= timeout_min * 60:
                 return 3, (f"ci {short}: pending — {len(open_)} of {len(found)} runs still running after "
                            f"{round(waited / 60)}m")
@@ -174,21 +236,26 @@ def verdict(repo, sha, timeout_min=30):
 
 def main():
     args = sys.argv[1:]
-    log, timeout = None, 30.0
-    for flag in ("--log", "--timeout"):
+    log, timeout, base, auto_rerun = None, 30.0, None, True
+    if "--no-rerun" in args:
+        args.remove("--no-rerun")
+        auto_rerun = False
+    for flag in ("--log", "--timeout", "--base"):
         if flag in args:
             i = args.index(flag)
             if i + 1 >= len(args):
                 sys.exit(__doc__)
             if flag == "--log":
                 log = args[i + 1]
+            elif flag == "--base":
+                base = args[i + 1]
             else:
                 timeout = float(args[i + 1])
             del args[i:i + 2]
     if len(args) != 2:
         sys.exit(__doc__)
     repo, sha = args
-    code, line = verdict(repo, sha, timeout)
+    code, line = verdict(repo, sha, timeout, base, auto_rerun)
     print(line)
     if log:
         import log as logmod  # noqa: E402 — only when writing: records the session that owns the goal

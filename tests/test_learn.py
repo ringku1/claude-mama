@@ -37,33 +37,33 @@ class Learn(Base):
         self.assertEqual(self.section()[0], WATCH)
 
     def test_one_contra_keeps_learned(self):
-        for _ in range(4):
+        for _ in range(5):
             self.learn("seen")
         self.assertEqual(self.section()[0], LEARNED)
         self.learn("contra")
         sec, line = self.section()
         self.assertEqual(sec, LEARNED)
-        self.assertIn(" — 3/5 — contradicted last time — last ", line)
+        self.assertIn(" — 5 of 6 — contradicted last time — last ", line)
 
     def test_two_contras_in_a_row_demote(self):
-        for _ in range(4):
+        for _ in range(6):
             self.learn("seen")
         self.learn("contra")
         self.learn("contra")
         sec, line = self.section()
         self.assertEqual(sec, WATCH)
-        self.assertIn(" — 2/6 — last ", line)
+        self.assertIn(" — 6 of 8 — last ", line)
         self.assertNotIn("contradicted", line)
 
     def test_seen_resets_streak(self):
-        for _ in range(3):
+        for _ in range(8):
             self.learn("seen")
         for _ in range(3):
             self.learn("contra")
             self.learn("seen")
         sec, line = self.section()
         self.assertEqual(sec, LEARNED)
-        self.assertIn(" — 3/9 — last ", line)
+        self.assertIn(" — 11 of 14 — last ", line)
         self.assertNotIn("contradicted", line)
 
     def test_old_line_without_marker_parses(self):
@@ -74,7 +74,7 @@ class Learn(Base):
         self.learn("contra")
         sec, line = self.section()
         self.assertEqual(sec, WATCH)
-        self.assertIn(" — 3/7 — last ", line)
+        self.assertIn(" — 5 of 7 — last ", line)  # old 5/5 = 5 seen of 5
 
     def test_watching_drops_and_promotes(self):
         self.learn("seen")
@@ -83,6 +83,42 @@ class Learn(Base):
         for _ in range(3):
             self.learn("seen", "tabs")
         self.assertEqual(self.section("tabs")[0], LEARNED)
+
+    def test_old_n_m_line_is_read_and_rewritten(self):
+        with open(self.path(), "w", encoding="utf-8") as f:
+            f.write(f"# How you work\n\n{WATCH}\n\n- short replies — 15/35 — last 2026-01-01\n")
+        self.learn("seen")  # 15/35 = 25 seen of 35 -> 26 of 36
+        sec, line = self.section()
+        self.assertIn(" — 26 of 36 — last ", line)
+        self.assertNotIn("/", line.split(" — last")[0])
+
+    def test_three_seen_is_learned(self):
+        for _ in range(3):
+            self.learn("seen")
+        sec, line = self.section()
+        self.assertEqual(sec, LEARNED)
+        self.assertIn(" — 3 of 3 — ", line)
+
+    def test_low_rate_sits_in_watching_and_recovers(self):
+        with open(self.path(), "w", encoding="utf-8") as f:
+            f.write(f"# How you work\n\n{LEARNED}\n\n- short replies — 15/35 — last 2026-01-01\n\n{WATCH}\n")
+        self.learn("seen")  # 26 of 36: 27/38 = 71% -> Watching
+        self.assertEqual(self.section()[0], WATCH)
+        for _ in range(3):
+            self.learn("seen")  # 29 of 39: 30/41 = 73%
+        self.assertEqual(self.section()[0], WATCH)
+        for _ in range(3):
+            self.learn("seen")  # 32 of 42: 33/44 = 75%
+        sec, line = self.section()
+        self.assertEqual(sec, LEARNED)
+        self.assertIn(" — 32 of 42 — ", line)
+
+    def test_mode_pr_base_are_refused(self):
+        for kind in ("seen", "stated"):
+            for t in ("mode: autonomous", "PR: auto", "base: main"):
+                r = self.run_s("learn.py", kind, t, ok=False)
+                self.assertIn("learn.py choice mode|pr|base", r)
+        self.assertFalse(os.path.exists(self.path()))
 
     def test_stated_keeps_status(self):
         self.learn("stated")
@@ -107,7 +143,7 @@ class LearnLean(Learn):
 
     def test_short_pattern_inside_a_longer_one_is_similar(self):
         self.learn("seen", "Picks 'ask me at the end' for PRs")
-        r = self.run_s("learn.py", "seen", "PR: ask at the end", ok=False)
+        r = self.run_s("learn.py", "seen", "Ask at the end for PR", ok=False)
         self.assertIn("SIMILAR, not added: - Picks 'ask me at the end' for PRs", r)
         self.learn("seen", "PR description at the end")  # shares two words, lacks 'ask': a different pattern
         self.assertIsNotNone(self.section("PR description at the end")[1])

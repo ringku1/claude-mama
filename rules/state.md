@@ -47,7 +47,7 @@ Estimates use active time: `plan-set --header status=waiting` logs `E waiting`, 
 Beyond SKILL.md: a pattern also shapes plan and overview; explicit user instructions and repo rules beat it.
 - **Learn** at once when the user corrects your work or plan, overrides a recommendation or states a preference; at close: their choices (options, mode, PR), goal size, estimate vs actual.
 - **Write** with `scripts/learn.py seen|contra|stated|goal "<pattern>"`; an approval choice with `learn.py choice mode|pr|base "<value>"` (one tally line each). Reuse an existing line's exact words (learn.py refuses near-duplicates). Only for this repo (branches, PR flow, tools) → `--repo <store>`: `<store>/patterns.md`, which wins here. After any user decision: learn.py, or log `E learn none`.
-- **Format**: `<pattern> — <n>/<m> — last <date>`, one per line. Learned at ≥3 consistent observations, else under "Watching"; stated outright → learned at once (`stated`). A contradiction lowers the count; two in a row move a learned line to Watching; at 0 it is deleted.
+- **Format**: `<pattern> — <s> of <m> — last <date>`, one per line (s fits of m observations). Learned when s ≥ 3 and (s+1)/(m+2) ≥ 0.75, else under "Watching"; stated outright → learned at once (`stated`). A contradiction adds to m; two in a row move a learned line to Watching; a mostly contradicted line ((s+1)/(m+2) ≤ 0.5) is deleted. Mode, PR and base picks go only through `learn.py choice`.
 - **Never** record secrets, client data or repo facts (they go in `profile.md` / `lessons.md`).
 
 ## Overview

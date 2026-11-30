@@ -22,6 +22,11 @@ repo: <name> | default branch: <main> | created: <YYYY-MM-DD>
 - merge base into branch: merge commit, never rebase
 - other rules that bind every goal: <one line each>
 
+## Map (at <sha>)
+
+<!-- ≤15 lines, one per area, written from research; a hint for the next goal's lenses, not a source. -->
+- <area dirs> → tests in <where>, named <x.go→x_test.go | src/a.ts→a.test.ts> → narrow test: <cmd> → precedent: <feature path>
+
 ## Never
 
 - <services/stacks not to stop or reseed>

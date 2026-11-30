@@ -2,8 +2,8 @@
 """Record what mama learned about the user in ~/.claude/mama/patterns.md (locked, dated, counted).
 
 Usage:
-  learn.py seen    "<pattern>" [section]   # one more consistent observation (new → Watching 1/1)
-  learn.py contra  "<pattern>"             # the user did the opposite (count down; twice in a row → Watching)
+  learn.py seen    "<pattern>" [section]   # one more consistent observation (new → Watching 1 of 1)
+  learn.py contra  "<pattern>"             # the user did the opposite (counts against it; twice in a row → Watching)
   learn.py stated  "<pattern>" [section]   # the user said it outright → learned at once
   learn.py choice  <mode|pr|base> "<value>"  # what the user picked at approval: one tally line per kind
   learn.py goal    "<what it was> (<type>, <n> steps): est <m>m / <size>, actual <m>m / ~<n>k"
@@ -17,7 +17,10 @@ Match an existing line by copying its pattern text (the part before the first " 
 A new pattern worded like an existing one is refused with that line shown — count it there
 instead, or add --new if it really is different. The previous file is kept as patterns.md.bak;
 "Goals and estimates" keeps the last 12 goals.
-At 3/… a Watching line moves to [section] (default "How you like things done").
+Counts read `— <s> of <m> —`: s = times seen, m = all observations (old `<n>/<m>` lines are read as s=(m+n)/2 and
+rewritten on their next write). A line is learned at s >= 3 and (s+1)/(m+2) >= 0.75, else it sits in Watching;
+a seen/contra that crosses that moves it to [section] (default "How you like things done") or back.
+seen/stated of `mode:`/`pr:`/`base:` text is refused: use `choice`.
 Sections: "Choices you make", "How you like things done", "Corrections you've made".
 """
 import datetime, difflib, os, re, shutil, sys
@@ -35,6 +38,11 @@ KEEP_GOALS = 12
 STOP = set("a an the and or of to for on in at by as is are be it its with when every each this that "
            "than then not no from into over under".split())
 TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "templates", "patterns.md")
+
+
+def is_learned(s, m):
+    """Learned: seen 3+ times and the smoothed (Laplace) rate (s+1)/(m+2) is at least 75%."""
+    return s >= 3 and (s + 1) / (m + 2) >= 0.75
 
 
 def find(lines, text):
@@ -162,6 +170,9 @@ def main():
         if not value or "×" in value or "·" in value or " — " in value:
             sys.exit("REFUSED: a choice is a few plain words")
     kind, text = argv[1], " ".join(argv[2].split())
+    mt = re.match(r"(mode|pr|base):", text.lower())
+    if kind in ("seen", "stated") and mt:
+        sys.exit(f"REFUSED: {mt.group(1)} picks are tallied, not worded: learn.py choice mode|pr|base \"<value>\"")
     section = "## " + (argv[3] if len(argv) > 3 else DEFAULT)
     today = datetime.date.today().isoformat()
     os.makedirs(os.path.dirname(PATH), exist_ok=True)
@@ -194,26 +205,32 @@ def main():
                 save(lines)
                 print(lines[i])
                 return
-            n, m, streak = 0, 0, 0
+            sn, m, streak = 0, 0, 0
             if old:
-                c = re.search(r" — (\d+)/(\d+) — ", old)
+                c = re.search(r" — (\d+) of (\d+) — ", old)
+                o = re.search(r" — (\d+)/(\d+) — ", old)
                 if c:
-                    n, m = int(c.group(1)), int(c.group(2))
+                    sn, m = int(c.group(1)), int(c.group(2))
+                elif o:  # old n/m (seen − contra / all): seen = (m + n) / 2
+                    sn, m = (int(o.group(2)) + int(o.group(1))) // 2, int(o.group(2))
                 elif " — stated — " in old:
-                    n, m = 3, 3
+                    sn, m = 3, 3
                 streak = 1 if STREAK in old else 0
             if kind == "stated":
                 line, where = f"- {text} — stated — last {today}", (section if where == WATCH or not old else where)
             else:
                 # a seen resets the contradiction streak; two contras in a row demote a learned line
-                n, m = (n + 1, m + 1) if kind == "seen" else (max(n - 1, 0), m + 1)
+                sn, m = (sn + 1, m + 1) if kind == "seen" else (sn, m + 1)
                 streak = streak + 1 if kind == "contra" else 0
                 if kind == "contra" and where != WATCH and streak >= 2:
                     where, streak = WATCH, 0
-                if kind == "seen" and where == WATCH and n >= 3:
-                    where = section
-                line = f"- {text} — {n}/{m}" + (f" — {STREAK}" if streak else "") + f" — last {today}"
-                if n == 0 and m >= 2:
+                if is_learned(sn, m):
+                    if where == WATCH:
+                        where = section
+                else:
+                    where = WATCH
+                line = f"- {text} — {sn} of {m}" + (f" — {STREAK}" if streak else "") + f" — last {today}"
+                if kind == "contra" and (sn + 1) / (m + 2) <= 0.5:
                     print(f"dropped: {text} (contradicted)")
                     line = None
             if line:

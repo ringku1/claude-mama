@@ -40,7 +40,7 @@ class SkillText(unittest.TestCase):
                       "E pushed", "E ci", "D ci: deliver with red CI", "E branch deleted", "E branch kept", "E repro: confirmed", "E repro: passes", "E reported", "E compaction", "known issues", "tag: user", "/code-review", "D budget"):
             self.assertIn(token, text, f"{token!r} is checked by a guard but no longer taught")
         for script in os.listdir(os.path.join(ROOT, "scripts")):
-            if script.endswith(".py") and script not in ("fileio.py", "clock.py", "activity.py", "overview.py", "self-update.py", "settings.py", "compact.py"):
+            if script.endswith(".py") and script not in ("fileio.py", "clock.py", "activity.py", "overview.py", "self-update.py", "settings.py", "compact.py", "graph.py"):
                 self.assertIn(script, text, f"scripts/{script} is never mentioned, so it is never run")
 
     def test_each_role_keeps_its_model(self):

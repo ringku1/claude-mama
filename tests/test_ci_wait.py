@@ -4,6 +4,7 @@ A fake `gh` on PATH plays GitHub. Run: python3 tests/test_ci_wait.py
 """
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -31,8 +32,8 @@ print(json.dumps(reply))
 """
 
 
-def run(name, status="completed", conclusion="success", at="2026-11-20T10:00:00Z"):
-    return {"databaseId": 1, "workflowName": name, "status": status, "conclusion": conclusion,
+def run(name, status="completed", conclusion="success", at="2026-11-20T10:00:00Z", id=1):
+    return {"databaseId": id, "workflowName": name, "status": status, "conclusion": conclusion,
             "url": f"https://gh/{name}", "createdAt": at}
 
 
@@ -76,9 +77,53 @@ class CIWait(Base):
         self.assertEqual(seen[0][seen[0].index("--commit") + 1], full)
 
     def test_red_names_each_failed_workflow(self):
-        code, out = self.wait([[run("test", conclusion="failure"), run("lint"), run("e2e", conclusion="cancelled")]])
+        code, out = self.wait([[run("test", conclusion="failure"), run("lint"), run("e2e", conclusion="cancelled")]], "--no-rerun")
         self.assertEqual(code, 1)
         self.assertEqual(out, "ci abc1234de: red — test (failure) https://gh/test; e2e (cancelled) https://gh/e2e")
+
+    def test_close_check_regex_matches_every_line_form(self):
+        rx = re.compile(r"^E\d+ \S+ ci (?:\S+: )?(green|red|pending|none)\b(.*)$")
+        for line, kind in [("ci abc: green — 1 run", "green"), ("ci abc: green (flaky: test) — 1 run", "green"),
+                           ("ci abc: red — t (failure) u (also red on main as of 2026-11-20) (red again after a rerun)", "red"),
+                           ("ci abc: pending — 1 of 1 runs still running after 0m", "pending"), ("ci none: gh not installed", "none")]:
+            self.assertEqual(rx.match("E1 10:00 " + line).group(1), kind)
+
+    def rerun_calls(self):
+        return [c for c in self.seen if c[:2] == ["run", "rerun"]]
+
+    def test_red_then_green_after_one_rerun_is_flaky(self):
+        code, out = self.wait([[run("test", conclusion="failure", id=7), run("lint")], {}, [run("test", id=7), run("lint")]])
+        self.assertEqual((code, out), (0, "ci abc1234de: green (flaky: test) — 2 runs"))
+        self.assertEqual(self.rerun_calls(), [["run", "rerun", "7", "--failed"]])
+
+    def test_red_again_after_the_rerun_is_reported_with_base_notes(self):
+        red = [run("test", conclusion="failure", id=7)]
+        code, out = self.wait([red, {}, red, [{"conclusion": "failure", "createdAt": "2026-11-18T09:00:00Z"}]], "--base", "main")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "ci abc1234de: red — test (failure) https://gh/test (also red on main as of 2026-11-18) (red again after a rerun)")
+        self.assertEqual(len(self.rerun_calls()), 1)
+        base = [c for c in self.seen if "--branch" in c]
+        self.assertEqual(len(base), 1)
+        self.assertEqual(base[0][base[0].index("--workflow") + 1], "test")
+
+    def test_base_green_and_unknown(self):
+        red = [run("test", conclusion="failure"), run("e2e", conclusion="failure")]
+        code, out = self.wait([red, [{"conclusion": "success", "createdAt": "2026-11-18T09:00:00Z"}], []],
+                              "--base", "main", "--no-rerun")
+        self.assertEqual(out, "ci abc1234de: red — test (failure) https://gh/test (green on main); e2e (failure) https://gh/e2e")
+        code, out = self.wait([red[:1], "gh: boom"], "--base", "main", "--no-rerun")
+        self.assertEqual(out, "ci abc1234de: red — test (failure) https://gh/test")
+
+    def test_no_rerun_makes_no_rerun_call(self):
+        code, out = self.wait([[run("test", conclusion="failure")]], "--no-rerun")
+        self.assertEqual(code, 1)
+        self.assertNotIn("again", out)
+        self.assertEqual(self.rerun_calls(), [])
+
+    def test_a_refused_rerun_reports_red_as_today(self):
+        code, out = self.wait([[run("test", conclusion="failure")], "HTTP 403: not allowed"])
+        self.assertEqual((code, out), (1, "ci abc1234de: red — test (failure) https://gh/test"))
+        self.assertEqual(len(self.rerun_calls()), 1)
 
     def test_a_rerun_replaces_the_older_result(self):
         code, out = self.wait([[run("test", conclusion="failure", at="2026-11-20T10:00:00Z"),

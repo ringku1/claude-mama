@@ -14,7 +14,7 @@ Before any question, as research (`rules/research.md`):
 
 1. **Overlap.** Fixed on `origin/<base>` or a PR under way (`rules/research.md` → Overlap)? Log `E overlap: …`.
 2. **Reproduce** on the latest base by the issue's steps (test, command, API call, page). Read-only on the user's app and data (`rules/loop.md` → Environment); writes go in a test.
-3. **Find the cause** (file:line), grep for it elsewhere: `F … cause: …`, each other place a `case:` line.
+3. **Find the cause** (file:line), grep for it elsewhere: `F … cause: …`, each other place a `case:` line. "It used to work" → `git bisect run <the failing-first test, untracked>` from a known-good commit finds the breaking one; its message is the intent the fix keeps.
 4. **Log one verdict:**
    - `E repro: confirmed — <what fails, how>`. Seen only in code: `confirmed — by reading <file:line>`; the failing-first test becomes the runnable repro.
    - `E repro: already fixed — <commit or PR>`.

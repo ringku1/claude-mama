@@ -45,6 +45,13 @@ Guards (they enforce the skill's rules, so state can't drift):
 - after a step-row change it prints `budget: <pct>% of <ceiling>` from spend.measure, with a WARNING
   at 70% (rules/loop.md → Budget) — never a refusal; nothing when spend can't be measured; the
   header's spend is still the Stop hook's to write
+- every deps change (S+ or a set row) is checked (graph.py): unknown, self and cyclic deps are refused
+- steps that can run together (no dep path between them) and own overlapping paths print up to 3 WARNINGs;
+  the first approval is refused while any remain unless `D … owns … (tag: user)` accepts them
+- the first approval (not quick tier) is refused while an `F<n> … case:` log line's F id isn't named in the
+  plan's Criteria/Steps/Parked or a D/P log line
+- an approved/running goal prints `ready: S5 (chain 40m), S2 (25m)`: todo steps whose deps are finished and
+  whose owns are free of running steps, longest chain first
 - the whole read → edit → write holds fileio.plan_lock (the Stop hook writes the budget under it too)
 
 After every write it syncs overview.md's **Status:** line (scripts/overview.py) and, on a
@@ -63,10 +70,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import activity  # noqa: E402
 import clock  # noqa: E402
 import fileio  # noqa: E402
+import graph  # noqa: E402
 import overview  # noqa: E402
 import settings  # noqa: E402
 import spend  # noqa: E402
-from estimate import FINISHED, expand, fmt, size_for, split_row, summary, tokens_likely  # noqa: E402
+from estimate import FINISHED, budget_tokens, expand, fmt, size_for, split_row, summary, tokens_likely  # noqa: E402
 
 NOW = lambda: datetime.datetime.now().strftime("%H:%M")
 MODES = {"checkpointed", "autonomous", "quick"}
@@ -202,6 +210,7 @@ def add_row(lines, section, prefix, updates):
         at = rows[-1] + 1 if rows else next(i for i in range(len(lines)) if lines[i].lstrip().startswith("|---") or lines[i].lstrip().startswith("| ---")) + 1
         lines.insert(at, render(vals))
     print("ADDED", lines[at])
+    return row_id
 
 
 def park(lines, text):
@@ -307,6 +316,12 @@ def guard_header(path, lines, updates):
         sys.exit(f"REFUSED: no playback. Show the user what they'll get {how} and let them confirm "
                  "or correct it (rules/questions.md → Playback), then log `E playback: confirmed` or "
                  "`E playback: corrected <n>`.")
+    if first_go:
+        text = "\n".join(lines)
+        quick = mode == "quick" or header_value(lines, "tier") == "quick"
+        msg = graph.approval_conflicts(text, log) or (None if quick else graph.cases_refusal(text, log))
+        if msg:
+            sys.exit(msg)
     budget = updates.get("budget", header_value(lines, "budget"))
     if first_go and mode != "quick" and not SIZE.fullmatch(budget.split("/")[-1].strip()):
         sys.exit("REFUSED: no budget ceiling. Set the size with the approval: budget=S, budget=M "
@@ -350,7 +365,7 @@ def guard_floor(lines, path, size, log):
     cap = spend.ceiling(size)
     if likely is None or not cap or cap >= likely or re.search(r"^D\d+ \S+ .*budget.*tag: user", log, re.M):
         return
-    need = size_for(likely)
+    need = size_for(max(likely, budget_tokens("\n".join(lines), path) or 0))  # size for p80 when known
     typed = f"budget='{need}'" if " " in need else f"budget={need}"
     sys.exit(f"REFUSED: budget {size} is below the tokens likely ~{fmt(likely)} (~{fmt(rate)} per step over the "
              f"last {n} goals). Set {typed} with the approval — or, if the user wants the smaller size, ask them "
@@ -458,6 +473,10 @@ def main():
     est = summary("\n".join(lines), path)
     if est and what != "--header":
         print(est)
+    if header_value(lines, "status") in ("approved", "running"):
+        ready = graph.ready_line("\n".join(lines))
+        if ready:
+            print(ready)
     if what.startswith("S"):
         budget_line(path, lines)
     heartbeat_warning(goal, lines)
@@ -519,6 +538,16 @@ def evidence_due(lines, path, step):
                   f'plan-set.py {path} {vals[0]} "evidence=<what proved it> @HH:MM"')
 
 
+def check_graph(lines, sid, deps_changed):
+    """After a step row is added or edited: refuse bad deps (every deps change), warn on owns conflicts."""
+    text = "\n".join(lines)
+    if deps_changed:
+        msg = graph.check_deps(text, sid)
+        if msg:
+            sys.exit(msg)
+    graph.warn_conflicts(text)
+
+
 def edit(path, what, updates):
     """Read, change and write plan.md; returns (lines, milestone). Runs under plan_lock."""
     lines = open(path, encoding="utf-8").read().split("\n")
@@ -531,7 +560,9 @@ def edit(path, what, updates):
         if updates.get("status") == "done":
             milestone = False  # close-check already required the final report; the Status line syncs to Done
     elif what in ("S+", "C+"):
-        add_row(lines, "## Steps" if what == "S+" else "## Criteria", what[0], updates)
+        added = add_row(lines, "## Steps" if what == "S+" else "## Criteria", what[0], updates)
+        if what == "S+":
+            check_graph(lines, added, True)
         milestone = header_value(lines, "status") != "planning"  # scope changed mid-run
     elif what == "P+":
         park(lines, updates.get("text", ""))
@@ -539,6 +570,7 @@ def edit(path, what, updates):
         set_row(lines, "## Criteria", what, updates)
     elif what.startswith("S"):
         milestone = set_row(lines, "## Steps", what, updates)
+        check_graph(lines, what, "deps" in updates)
         if updates.get("status") in FINISHED:
             evidence_due(lines, path, what)
     else:

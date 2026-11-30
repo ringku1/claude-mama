@@ -118,9 +118,9 @@ class Learn(Base):
     def test_promoted_at_three(self):
         for _ in range(2):
             self.learn("seen", "Picks autonomous mode")
-        self.assertRegex(self.patterns(), r"## Watching.*\n- Picks autonomous mode — 2/2")
+        self.assertRegex(self.patterns(), r"## Watching.*\n- Picks autonomous mode — 2 of 2")
         self.learn("seen", "Picks autonomous mode")
-        self.assertRegex(self.patterns(), r"## How you like things done\n+- Picks autonomous mode — 3/3")
+        self.assertRegex(self.patterns(), r"## How you like things done\n+- Picks autonomous mode — 3 of 3")
 
     def test_stated_survives_contra(self):
         self.learn("stated", "No co-author lines")
