@@ -73,6 +73,15 @@ def _onoff(v):
     raise ValueError
 
 
+def _percent_or_off(v):
+    if v.lower() in ("off", "none", "no", "false", ""):
+        return 0
+    n = int(v.rstrip("%"))
+    if not 1 <= n <= 100:
+        raise ValueError
+    return n
+
+
 def _effort(v):
     if v.lower() not in EFFORTS:
         raise ValueError
@@ -97,6 +106,7 @@ SPEC = {
     "quick_tokens": (300_000, _tokens),
     "quick_minutes": (30, _int(1, 24 * 60)),
     "auto_update": (True, _onoff),
+    "compact_at": (40, _percent_or_off),
 }
 
 
@@ -161,6 +171,8 @@ def fmt(key, v):
         return "on" if v else "off"
     if isinstance(v, float):
         return f"{v:g}"
+    if key == "compact_at":
+        return f"{v}%" if v else "off"
     if key == "supervisor" and not v:
         return "off"
     return str(v)

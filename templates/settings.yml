@@ -30,5 +30,10 @@ hunt_rounds_full: 2
 quick_tokens: 300k
 quick_minutes: 30
 
+# Context: Claude Code compacts a conversation by itself at this % of its context window
+# (every session, not only mama's; mama's state is on disk, so a compaction loses nothing).
+# off = leave Claude Code's default. A value you set yourself in settings.json is never changed.
+compact_at: 40
+
 # Updates (one-line install): check once a day and update in the background
 auto_update: on

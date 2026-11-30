@@ -140,7 +140,7 @@ claude plugin uninstall mama@claude-mama
    - **git** and **Python 3.8+**: Homebrew or Apple's Command Line Tools on macOS, your package manager on Linux (apt, dnf, yum, pacman, zypper or apk), `winget` on Windows.
    - **Windows only:** Git for Windows, which also gives Claude Code the Bash tool it needs there.
 2. Downloads mama to `~/.claude/skills/mama` (`%USERPROFILE%\.claude\skills\mama` on Windows; `$CLAUDE_CONFIG_DIR/skills/mama` when that is set). If something else is already there, it's moved aside, not deleted.
-3. Registers three Claude Code hooks in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`). It keeps your other settings; the first install saves your original file as `settings.json.bak`. The hooks call Python by its full path, so they work in any shell. Claude Code also loads the folder as plugin `mama@skills-dir`, so each hook may be registered twice; that plugin copy sees these hooks and steps aside, so each runs once.
+3. Registers three Claude Code hooks in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`). It keeps your other settings; the first install saves your original file as `settings.json.bak`. It also sets Claude Code's auto-compact point from the `compact_at` setting (below). The hooks call Python by its full path, so they work in any shell. Claude Code also loads the folder as plugin `mama@skills-dir`, so each hook may be registered twice; that plugin copy sees these hooks and steps aside, so each runs once.
 4. From then on the hooks keep it current: at most once a day they start a quiet background update (`git` fast-forward of `main`, then the installer again so the hooks match the release). It skips a folder with local changes or on another branch, and `auto_update: off` in `~/.claude/mama/settings.yml` turns it off.
 
 It stops with nothing changed if `settings.json` isn't valid JSON, and refuses to add hooks when the mama plugin is enabled. When an update fails, the message says why (local changes, no connection, and so on).
@@ -180,6 +180,7 @@ Everything you can change is in one file, `~/.claude/mama/settings.yml`. mama cr
 | `auto_raise` | `1.5x` | At 70% of the budget, raise it once by itself to approved × this (`1x`: always ask; up to `2x`). |
 | `hunt_rounds_quick` · `_standard` · `_full` | `1` · `1` · `2` | Bug-hunt rounds before mama asks whether to deliver. |
 | `quick_tokens` · `quick_minutes` | `300k` · `30` | Past either, a quick goal is offered to continue as a full one. |
+| `compact_at` | `40` | Claude Code compacts a conversation by itself at this % of its context window, in every session (it sets `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` in `~/.claude/settings.json`). `off` leaves Claude Code's default. A value you set there yourself is never changed, and uninstalling removes mama's. |
 | `auto_update` | `on` | The daily background update of a one-line install. |
 
 Budget sizes: S up to 300k tokens, M up to 1M, L a number with a unit you set at approval (`L 800k`, `L 1.5M`). The references in `rules/planning.md` come from real runs on one project; yours are learned in `lessons.md`.

@@ -84,6 +84,53 @@ class Settings(Base):
         finally:
             h.tearDown()
 
+    def settings_json(self, data=None):
+        p = os.path.join(self.home, ".claude", "settings.json")
+        if data is not None:
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+        with open(p, encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_compact_at_sets_follows_and_removes_claude_codes_auto_compact(self):
+        key = "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"
+        self.settings_json({"theme": "dark", "hooks": {}})
+        self.assertIn("auto-compact set to 40%", self.run_s("compact.py"))
+        s = self.settings_json()
+        self.assertEqual((s["env"][key], s["theme"]), ("40", "dark"))  # the rest is kept
+        self.write("compact_at: 55\n")
+        self.run_s("compact.py")
+        self.assertEqual(self.settings_json()["env"][key], "55")
+        self.write("compact_at: off\n")
+        self.run_s("compact.py")
+        self.assertNotIn("env", self.settings_json())
+        self.assertEqual(self.run_s("compact.py"), "")  # nothing left to do
+
+    def test_compact_at_never_touches_the_users_own_value_or_a_missing_file(self):
+        key = "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"
+        self.run_s("compact.py")
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".claude", "settings.json")))
+        self.settings_json({"env": {key: "70", "OTHER": "1"}})
+        self.run_s("compact.py")
+        self.assertEqual(self.settings_json()["env"], {key: "70", "OTHER": "1"})
+        self.run_s("compact.py", "--remove")
+        self.assertEqual(self.settings_json()["env"][key], "70")  # not mama's to remove
+
+    def test_the_hook_applies_compact_at(self):
+        from test_mama import Hook
+        h = Hook("test_a_turn_off_the_supervisor_model_tells_the_user_once")
+        h.setUp()
+        try:
+            p = os.path.join(h.home, ".claude", "settings.json")
+            with open(p, "w") as f:
+                json.dump({}, f)
+            h.quiet_goal()
+            h.hook("stop")
+            with open(p) as f:
+                self.assertEqual(json.load(f)["env"]["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"], "40")
+        finally:
+            h.tearDown()
+
 
 if __name__ == "__main__":
     unittest.main()

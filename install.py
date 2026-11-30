@@ -141,6 +141,14 @@ def main():
         update_hooks(remove)
     except OSError as e:
         sys.exit(f"mama: {e}")
+    try:  # settings.yml compact_at → Claude Code's auto-compact point; removed again at uninstall
+        sys.path.insert(0, os.path.join(HERE, "scripts"))
+        import compact
+        note = compact.apply(None) if remove else compact.sync()
+        if note:
+            print(note)
+    except Exception as e:  # noqa: BLE001 — never fail an install over it
+        print(f"mama: auto-compact setting not applied ({e})")
     if not remove:
         print("done — restart Claude Code, then type /mama <your goal> in a git repo.")
         if os.name == "nt":

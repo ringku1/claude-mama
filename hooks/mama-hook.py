@@ -17,6 +17,7 @@ no goal — the hooks never read transcripts to guess ownership.
                 tells the summary to keep it (slug, paths).
 - every mode:   at most once a day starts scripts/self-update.py in the background (git installs;
                 `auto_update: off` in ~/.claude/mama/settings.yml turns it off).
+- every mode:   keeps Claude Code's auto-compact point at settings.yml `compact_at` (scripts/compact.py).
 - sessionstart: (matcher "compact") injects the open goals so the session can re-enter its own.
 - stop:         measures the goal's spend into plan.md (a closed goal's cache is then deleted, also
                 for the session's earlier closed goals);
@@ -756,6 +757,11 @@ def main(mode):
         maybe_self_update()
     except Exception as e:
         report(mode, e)  # updating is a convenience; the hook's own job comes first
+    try:
+        import compact
+        compact.sync()  # settings.yml compact_at → Claude Code's auto-compact point
+    except Exception as e:
+        report(mode, e)
     try:
         inp = json.load(sys.stdin)
     except ValueError:
