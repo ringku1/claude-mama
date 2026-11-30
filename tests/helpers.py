@@ -35,6 +35,15 @@ def utc(dt):
     return dt.astimezone(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+
+def fill_overview(goal):
+    """Write the overview's title, Goal and Key decisions (a first approval refuses the template's)."""
+    p = os.path.join(goal, "overview.md")
+    s = open(p, encoding="utf-8").read().replace("# <Goal title in plain words>", "# Demo")
+    s = re.sub(r"(?s)## Goal\n.*?(?=\n## )", "## Goal\n\nBuild the demo.\n\n**Started from:** your message\n", s)
+    s = re.sub(r"(?s)## Key decisions\n.*?(?=\n## )", "## Key decisions\n\n- Kept the default, as the app does.\n", s)
+    open(p, "w", encoding="utf-8").write(s)
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -86,3 +95,4 @@ class Base(unittest.TestCase):
         s = re.sub(r"^\| S1 .*$", "| S1  | build | thing | — | a.go | go test | todo | 0 | 10m |  |  |  |", s, flags=re.M)
         s = s.replace("budget: ~0k / —", "budget: ~0k / M")  # a full goal's approval needs a ceiling
         open(p, "w", encoding="utf-8").write(s)
+        fill_overview(goal)

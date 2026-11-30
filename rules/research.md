@@ -39,7 +39,7 @@ A review, audit or "check X" goal with no stated outcome (report only or fixes t
 
 ## Size and record
 
-Economy matters as much as coverage: standard gets one or two lenses; a big area, more agents split by module. Merge the returns yourself: findings → `F` lines (tag what you checked `verified`), each case → an `F … case:` line, each needed database change → an `F … db:` line, then one `E research: <n> findings, <m> cases, <k> open` line. New or wrong facts about where areas, tests and precedents live → update `profile.md` → Map (≤15 lines, `at <sha>`). Spot-check what the plan rests on; a recommendation resting on code is checked feasible (file:line or a quick probe) or marked "unproven". Open cases feed the questions; the plan covers every case. Plan a research step only for what stays open; never re-prove a finding.
+Economy matters as much as coverage: standard gets one or two lenses; a big area, more agents split by module. Merge the returns yourself: findings → `F` lines (tag what you checked `verified`), each case → `log.py <log> F "case: <branch> — <how handled>"` (the text starts with `case:`, so the line reads `F4 13:21 case: …`), each needed database change → an `F … db:` line, then one `E research: <n> findings, <m> cases, <k> open` line. New or wrong facts about where areas, tests and precedents live → update `profile.md` → Map (≤15 lines, `at <sha>`). Spot-check what the plan rests on; a recommendation resting on code is checked feasible (file:line or a quick probe) or marked "unproven". Open cases feed the questions; the plan covers every case. Plan a research step only for what stays open; never re-prove a finding.
 
 ## Lens brief (≤ ~200 words)
 

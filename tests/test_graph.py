@@ -7,6 +7,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import Base  # noqa: E402
+from test_plan import fill_overview  # noqa: E402
 
 
 class G(Base):
@@ -16,6 +17,7 @@ class G(Base):
         self.p = self.plan(self.g)
         self.log = os.path.join(self.g, "log.md")
         self.run_s("plan-set.py", self.p, "--header", "budget=M")
+        fill_overview(self.g)
 
     def ps(self, *a, ok=True):
         return self.run_s("plan-set.py", self.p, *a, ok=ok)

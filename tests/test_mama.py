@@ -19,7 +19,7 @@ if __name__ == "__main__" and os.name == "nt" and not sys.flags.utf8_mode:  # go
     sys.exit(subprocess.call([sys.executable, "-X", "utf8", *sys.argv]))
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from helpers import HOOK, NOW, S, SKILL, Base, utc  # noqa: E402,F401
+from helpers import HOOK, NOW, S, SKILL, Base, fill_overview, utc  # noqa: E402,F401
 
 
 class NewGoalAndLog(Base):
@@ -532,6 +532,7 @@ class PlanAndOverview(Base):
         self.run_s("log.py", log, "E", "overlap: none — test")
         self.run_s("log.py", log, "E", "db: none — test")
         self.run_s("log.py", log, "E", "playback: confirmed")
+        fill_overview(g)
         self.run_s("plan-set.py", p, "--header", "status=running", "mode=autonomous", "budget=S")
         q = self.new_goal("tiny")  # quick goals skip research and expectations
         self.run_s("plan-set.py", self.plan(q), "S+", "title=a", "verify=v")
@@ -636,7 +637,7 @@ class Install(Base):
             self.assertEqual(run().returncode, 0)
         s = json.load(open(settings))
         self.assertEqual(s["model"], "x")
-        self.assertEqual([sum("mama-hook.py" in json.dumps(e) for e in s["hooks"][k]) for k in ("PreCompact", "SessionStart", "Stop")], [1, 1, 1])
+        self.assertEqual([sum("mama-hook.py" in json.dumps(e) for e in s["hooks"][k]) for k in ("PreCompact", "SessionStart", "Stop")], [1, 2, 1])  # SessionStart: compact + resume
         self.assertEqual(len(s["hooks"]["Stop"]), 2)
         mine = s["hooks"]["SessionStart"][0]
         self.assertEqual((mine["matcher"], mine["hooks"][0]["command"], mine["hooks"][0]["args"][1]),
@@ -659,6 +660,7 @@ class Portable(Base):
         self.run_s("log.py", os.path.join(g, "log.md"), "E", "db: none — test")
         self.run_s("log.py", os.path.join(g, "log.md"), "E", "playback: confirmed")
         self.run_s("plan-set.py", os.path.join(g, "plan.md"), "S+", "title=a", "verify=v")
+        fill_overview(g)
         self.run_s("plan-set.py", os.path.join(g, "plan.md"), "--header", "status=running", "mode=autonomous", "budget=S")
         out = json.loads(Hook.hook.__get__(self)("sessionstart"))["hookSpecificOutput"]["additionalContext"]
         self.assertIn("This session's goal is 'demo'", out)

@@ -358,7 +358,10 @@ def heartbeat_problems(goal, log, start=None):
     has ended when an `E wait …` / `E waiting` line (the agent ends its turn after one) is at least a
     minute before the last log line; a goal created, dispatched and closed in one turn has no Stop
     yet. Skipped in the hook's own run (MAMA_SPEND_DEADLINE set), which proves the hook runs and may
-    come before its first heartbeat write."""
+    come before its first heartbeat write. An archived goal (<store>/.archive/<slug>) is skipped: archiving
+    used to drop its dot-files, .heartbeat with them."""
+    if os.path.basename(os.path.dirname(os.path.normpath(goal))) == ".archive":
+        return []
     if spend_deadline() != float("inf") or not re.search(r"^E\d+ \S+ (?:re-)?dispatch\b", log, re.M):
         return []
     if os.path.exists(os.path.join(goal, ".heartbeat")):
@@ -504,6 +507,8 @@ def main():
         sys.exit(__doc__)
     goal = sys.argv[1].rstrip("/")
     slug, store = os.path.basename(goal), os.path.dirname(goal)
+    if os.path.basename(store) == ".archive":  # <store>/.archive/<slug> (`/mama done`): its store is the parent
+        store = os.path.dirname(store)
     plan = open(os.path.join(goal, "plan.md"), encoding="utf-8").read()
     log = open(os.path.join(goal, "log.md"), encoding="utf-8").read()
     head = dict(re.findall(r"(\w[\w ]*?): ([^|\n]*)", plan.split("## ")[0]))

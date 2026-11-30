@@ -15,7 +15,7 @@ Every spawn sets `model` from its role's setting and `effort` from `effort` (def
 
 ## Planner
 
-After the playback is confirmed, spawn one planner in the foreground: `subagent_type: Plan`, `model:` the `planner` setting (default `model: "fable"`), `effort:` the `effort` setting. Brief, ≤ ~150 words:
+After the playback is confirmed, spawn one planner (in the background if that's what the harness offers: end the turn with `E wait planner`; its notification resumes you): `subagent_type: Plan`, `model:` the `planner` setting (default `model: "fable"`), `effort:` the `effort` setting. Brief, ≤ ~150 words:
 
 ```
 Goal (1 line) · tier · repo/worktree: <absolute path> (read-only)

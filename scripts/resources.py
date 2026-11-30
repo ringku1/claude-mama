@@ -9,7 +9,8 @@ Prints:
   start      — editing agents to start now: limit − running; 0 = hold (the machine is busy: ready steps
                wait, running ones finish). Nothing of this goal running → at least 1, so work never stalls.
   read_limit — read-only agents (research, review, test design; no local load): min(read_agents, ready)
-  models     — the model per role and the agents' effort
+  planner= coder= operator= effort= — the model per role and the agents' effort, on the same first
+               line (a `| head -1` after a compaction still gets them)
 --wait: re-measure every 20s until start > 0 or the minutes run out (default 15), then print as above.
 Run it in the background while steps are held; its exit wakes the supervisor to dispatch.
 The caps, per-agent shares and models come from ~/.claude/mama/settings.yml (scripts/settings.py).
@@ -117,11 +118,11 @@ def main():
         while m["start"] == 0 and time.time() < end:
             time.sleep(POLL)
             m = measure(ready, store, own, s)
+    m.update((k, s[k]) for k in ("planner", "coder", "operator", "effort"))
     print(" ".join(f"{k}={v}" for k, v in m.items()))
     if m["start"] == 0 and ready:
         print(f"hold: machine busy (load {m['load']} on {m['cores']} cores, {m['free_ram_gb']} GB free) — "
               f"start nothing now; run `resources.py {ready} <store> <slug> --wait` in the background")
-    print(f"models: planner={s['planner']} coder={s['coder']} operator={s['operator']} effort={s['effort']}")
 
 
 if __name__ == "__main__":

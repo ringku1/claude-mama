@@ -4,33 +4,39 @@
 Reads the hook JSON on stdin. Never fails loudly: any error → exit 0 with no output, plus one
 line (time, mode, error) appended to ~/.claude/mama/hook-errors.log.
 
-This session's goals are the ones it recorded writing to (activity.log, any store). No record,
-no goal — the hooks never read transcripts to guess ownership.
+This session's goals are the ones it recorded writing to (activity.log, any store), never an archived one
+(`<store>/.archive/<slug>`: `/mama done` finished it). No record, no goal — the hooks never read transcripts
+to guess ownership.
 
 - MAMA_VIA=<plugin root> (set by hooks/hooks.json): the one-liner's skills/mama also loads as plugin
                 mama@skills-dir, and a marketplace install may sit beside the one-liner, so each hook can be
                 registered twice; when <claude folder>/settings.json holds, for this same event, install.py's
                 exec-form entry exactly (interpreter and mama-hook.py both existing files, args [script, mode]),
-                this plugin copy exits at once and leaves the work to that one. Anything else (a command string,
-                a hand edit, a stale entry) runs the plugin: a double run is the accepted worst case.
+                this plugin copy exits at once and leaves the work to that one (SessionStart: only when that entry's
+                matcher is the input's `source`). Anything else (a command string, a hand edit, a stale entry) runs
+                the plugin: a double run is the accepted worst case.
 - precompact:   logs `E compaction` in this session's open goal (not recorded as a write) and
                 tells the summary to keep it (slug, paths).
 - every mode:   at most once a day starts scripts/self-update.py in the background (git installs;
                 `auto_update: off` in ~/.claude/mama/settings.yml turns it off).
 - every mode:   keeps Claude Code's auto-compact point at settings.yml `compact_at` (scripts/compact.py).
-- sessionstart: (matcher "compact") injects the open goals so the session can re-enter its own.
+- sessionstart: (matchers "compact" and "resume"; any other source prints nothing) injects the open goals so the
+                session can re-enter its own. On resume, a goal whose last E line has a `wait`/`dispatch` clause or
+                with steps in progress is named: agents the previous session started may have stopped.
 - stop:         measures the goal's spend into plan.md (a closed goal's cache is then deleted, also
                 for the session's earlier closed goals);
                 blocks the stop (with every problem listed) if this session's goal:
-                is `running` at ≥70% of its budget ceiling (first, while the ceiling is under the approved
-                size × the header's `auto-raise: <f>x`, the hook raises it there itself, logs
-                `D budget auto-raised to <size> (tag: auto)` and doesn't block; then autonomous: raise it
-                within 2× and go on; otherwise ask: continue / cut scope / stop); is a quick goal past its
+                is `running` at ≥70% of its budget ceiling (first, once per goal, while the ceiling is under the
+                approved size × the header's `auto-raise: <f>x`, the hook raises it there itself, logs
+                `D budget auto-raised to <size> (tag: auto)` and doesn't block — never again after that line, nor
+                after a budget change logged since approval (`D … budget … (tag: user)`, `E budget set …`); then
+                autonomous: raise it within 2× and go on; otherwise ask: continue / cut scope / stop); is a quick goal past its
                 settings' quick_tokens or quick_minutes with no `D … quick …` answer yet (offer a full goal); has a
                 bug-hunt round at or past its tier's cap (settings hunt_rounds_<tier>, plus one per
                 `D hunt: extra round`) with real bugs and no `D hunt: …` / `… deliver with known issues …`
                 decision after it (ask: deliver with known issues / one more low round);
-                is `running` without a final `wait`/`dispatch` log line; reached a milestone after
+                is `running` and its last log line isn't an E line with a `wait`/`dispatch` clause (the text
+                starts with it, or has it after `;`/`,`: `E pushed abc; wait ci`); reached a milestone after
                 overview.md was written (an overview with a generated block: only a scope change, the
                 status going to waiting, or an abort count — see overview_stale);
                 has a user decision not yet followed by learning (patterns.md / `E learn` line; not quick mode);
@@ -112,19 +118,31 @@ def _install_entry(h, mode):
             and args[0].replace("\\", "/").split("/")[-1] == "mama-hook.py" and os.path.isfile(args[0]))
 
 
-def step_aside(mode):
+def _source(raw):
+    """The hook input's `source` (SessionStart: startup, resume, clear, compact), or None."""
+    try:
+        src = json.loads(raw).get("source")
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return src if isinstance(src, str) else None
+
+
+def step_aside(mode, raw=""):
     """This is a plugin copy (MAMA_VIA = its plugin root, set by hooks.json) and settings.json runs, for this
     mode's event, the one-liner's entry exactly as install.py writes it: running both would do the work twice.
-    Anything else (a command string, a hand edit, a stale entry, unreadable settings) runs the plugin copy:
-    a double run is the accepted worst case. (Either copy's close check skips commit checks; plan-set's close
-    check at status=done runs them in full.)"""
+    A matcher on that entry (SessionStart) must be this input's `source`: an older install with only "compact"
+    leaves "resume" to the plugin copy. Anything else (a command string, a hand edit, a stale entry, unreadable
+    settings) runs the plugin copy: a double run is the accepted worst case. (Either copy's close check skips
+    commit checks; plan-set's close check at status=done runs them in full.)"""
     if not os.environ.get("MAMA_VIA") or mode not in EVENTS:
         return False
     try:
         with open(os.path.join(claude_dir(), "settings.json"), encoding="utf-8") as f:
             settings = json.load(f)
         entries = settings["hooks"][EVENTS[mode]]
-        return any(_install_entry(h, mode) for e in entries for h in e["hooks"])
+        source = _source(raw)
+        return any(_install_entry(h, mode) and (not e.get("matcher") or source is None or e["matcher"] == source)
+                   for e in entries for h in e["hooks"])
     except (OSError, ValueError, KeyError, TypeError):
         return False  # no settings or no such hook: the usual case, nothing to report
     except Exception as e:
@@ -214,13 +232,19 @@ def session_id(inp):
     return inp.get("session_id") or os.path.splitext(os.path.basename(inp.get("transcript_path") or ""))[0]
 
 
+def archived(goal_dir):
+    """<store>/.archive/<slug>: `/mama done` finished it; no open-goal check applies."""
+    return os.path.basename(os.path.dirname(os.path.normpath(goal_dir))) == ".archive"
+
+
 def session_goals(inp):
     """Goals (dicts) this session wrote to, most recent last, in any store — only from
     activity.log, which every goal write records. No record, no goal: guessing from the
-    transcript misattributed goals and read huge transcripts on every turn."""
+    transcript misattributed goals and read huge transcripts on every turn. Archived goals are
+    left out: a write to one after `/mama done` (a late log line) must not block the session."""
     sid = session_id(inp)
     order = getattr(activity, "goals_for", None) or activity.goals_of
-    return [g for g in map(read_goal, order(sid) if sid else []) if g]
+    return [g for g in map(read_goal, order(sid) if sid else []) if g and not archived(g["dir"])]
 
 
 def log_text(plan):
@@ -232,16 +256,47 @@ def log_text(plan):
 
 
 AUTO_RAISED = re.compile(r"D\d+ \d\d:\d\d budget auto-raised to .*\(tag: auto\)$")  # the hook's own line
+# a `wait`/`dispatch` clause in an E line's text: at its start, or after `;` / `,` (`E pushed abc; wait ci`)
+WAIT_CLAUSE = re.compile(r"(?:^|[;,] *)(?:re-)?(?:wait|dispatch)\b")
+E_TEXT = re.compile(r"E\d+ \d\d:\d\d (.*)$")
+
+
+def waits(line):
+    """The log line is an E line whose text has a `wait`/`dispatch` clause."""
+    m = E_TEXT.match(line.strip())
+    return bool(m) and WAIT_CLAUSE.search(m.group(1)) is not None
 
 
 def waiting_on_background(plan):
-    """True if the goal's last log line is `E<n> HH:MM wait|dispatch ...` — ending the turn to
-    wait on background work (agents just dispatched, the gate) is legitimate; its notification
-    wakes the session. A dispatch line counts, so no extra `wait` line is needed after it. The hook's own
-    `D budget auto-raised …` line is skipped: it was written after the session's last line."""
+    """True if the goal's last log line is an E line with a `wait`/`dispatch` clause (`E wait ci`,
+    `E dispatch S2 S3`, `E fixes pushed; wait final gate`) — ending the turn to wait on background work
+    (agents just dispatched, the gate) is legitimate; its notification wakes the session. A dispatch line
+    counts, so no extra `wait` line is needed after it. The hook's own `D budget auto-raised …` line is
+    skipped: it was written after the session's last line."""
     lines = [l.strip() for l in log_text(plan).splitlines()
              if re.match(r"\s*[EDFQ]\d+ ", l) and not AUTO_RAISED.match(l.strip())]
-    return bool(lines) and re.match(r"E\d+ \d\d:\d\d (wait|dispatch)\b", lines[-1]) is not None
+    return bool(lines) and waits(lines[-1])
+
+
+IN_PROGRESS = {"running", "testing", "fixing"}
+
+
+def in_flight(g):
+    """Why the goal had work in flight when its session ended, or None: its last E line has a
+    `wait`/`dispatch` clause, or steps are in progress."""
+    why = []
+    e_lines = [l.strip() for l in log_text(g["plan"]).splitlines() if re.match(r"\s*E\d+ ", l)]
+    if e_lines and waits(e_lines[-1]):
+        why.append(f"log ends `{E_TEXT.match(e_lines[-1]).group(1)[:80]}`")
+    try:
+        with open(g["plan"], encoding="utf-8") as f:
+            steps = _load("mama_estimate", "estimate.py").steps_of(f.read())
+    except OSError:
+        steps = []
+    busy = [f"{s[0]} {s[3]}" for s in steps if s[3] in IN_PROGRESS]
+    if busy:
+        why.append("steps in progress: " + ", ".join(busy))
+    return "; ".join(why) or None
 
 
 def unlearned(plan):
@@ -482,10 +537,26 @@ def size_text(tokens):
     return f"L {round(tokens / 1000)}k"
 
 
+def budget_changed_since_approval(log):
+    """A budget change logged after the first approval (`E … approved:`): the user's budget decision
+    (`D … budget … (tag: user)`) or a size set by plan-set (`E budget set …`, not the approval's own)."""
+    appr = re.search(r"^E\d+ \S+ approved:.*$", log, re.M)
+    if not appr:
+        return False
+    after = log[appr.end():]
+    return bool(re.search(r"^D\d+ \S+ .*\bbudget\b.*tag: user", after, re.M)
+                or re.search(r"^E\d+ \S+ budget set\b(?!.*at plan approval)", after, re.M))
+
+
 def auto_raise(g):
-    """While the ceiling is under the approved size × the header's `auto-raise: <f>x` (1.0–2.0; missing:
-    1x, never), raise it there (plan header, under plan_lock, mtime kept) and log
-    `D budget auto-raised to <size> (tag: auto)`; return the new size, else None."""
+    """Once per goal: while the ceiling is under the approved size × the header's `auto-raise: <f>x`
+    (1.0–2.0; missing: 1x, never), raise it there (plan header, under plan_lock, mtime kept) and log
+    `D budget auto-raised to <size> (tag: auto)`; return the new size, else None. Never when the log
+    already has that line, or a budget change since approval (budget_changed_since_approval: a raise the
+    user chose makes it the new `approved:`, and raising past it again is not what they approved)."""
+    log = log_text(g["plan"])
+    if re.search(r"^D\d+ \S+ budget auto-raised\b", log, re.M) or budget_changed_since_approval(log):
+        return None
     with open(g["plan"], encoding="utf-8") as f:
         head = f.read(3000).split("\n## ")[0]
     m = re.search(r"auto-raise: ([\d.]+)\s*x", head)
@@ -685,8 +756,9 @@ def stop(inp, g):
     elif g["status"] == "running" and not waiting_on_background(g["plan"]):
         problems.append(
             f"Goal is still marked running ({g['progress']}). Continue with the next step, or set an honest "
-            "status (waiting / paused / blocked) — or, to wait on your own background work, make `E dispatch …` "
-            "or `E wait <what>` the last log line.")
+            "status (waiting / paused / blocked) — or, to wait on your own background work, make an E line with a "
+            f"wait clause the last log line: scripts/log.py {os.path.join(g['dir'], 'log.md')} E \"wait <what>\" "
+            "(or E \"dispatch <steps>\", or a clause after `;`: E \"<what happened>; wait <what>\").")
     cut = cut or late()
     if cut:
         pass
@@ -750,7 +822,7 @@ def maybe_self_update():
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, **detach)
 
 
-def main(mode):
+def main(mode, raw=None):
     if IMPORT_ERROR:
         raise IMPORT_ERROR
     try:
@@ -763,7 +835,7 @@ def main(mode):
     except Exception as e:
         report(mode, e)
     try:
-        inp = json.load(sys.stdin)
+        inp = json.loads(raw) if raw is not None else json.load(sys.stdin)
     except ValueError:
         return
     mine = session_goals(inp)
@@ -791,6 +863,9 @@ def main(mode):
         return
 
     if mode == "sessionstart":
+        source = inp.get("source") or "compact"  # an input without one: the compact matcher's
+        if source not in ("compact", "resume"):
+            return  # startup, clear: a new session owns no goal yet; listing others' invites a guess
         root = main_checkout(inp.get("cwd") or os.getcwd())  # git: only here, never on every Stop
         store = activity.canon(os.path.join(root, ".claude", "mama")) if root else None
         listed = [g for g in goals(store) if g["status"] in OPEN]
@@ -807,11 +882,26 @@ def main(mode):
             + (f" This session also touched open goal(s): {', '.join(others)}." if others else "")
         )
         ctx = (
-            "Context was compacted. Open mama goals" + (f" in this repo (store {store})" if store else "")
+            ("Context was compacted." if source == "compact" else "This session was resumed (a new process: "
+             "background agents and commands it started before may be gone).")
+            + " Open mama goals" + (f" in this repo (store {store})" if store else "")
             + ":\n" + "\n".join(lines) + f"\n{hint} If this session was running a mama goal, "
             "re-enter it per the mama skill's Re-entry section (read its plan.md, log.md tail, decisions) "
             "before doing anything else. Never adopt another session's goal by guess — ask the user if unsure."
         )
+        if source == "resume":
+            mine_dirs = {g["dir"] for g in mine_open}
+            for g in listed:
+                try:
+                    why = in_flight(g)
+                except Exception as e:  # one unreadable goal never drops the list
+                    report(mode, e)
+                    why = None
+                if why:
+                    ctx += (f"\nGoal '{g['slug']}' had work in flight ({why})"
+                            + (": " if g["dir"] in mine_dirs else "; if it is this session's goal: ")
+                            + "agents started by the previous session may have stopped: check each in-progress "
+                            "step (its agent may be gone — redo or re-dispatch it), then continue the loop.")
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": ctx}}))
 
 
@@ -833,8 +923,9 @@ def report(mode, err):
 if __name__ == "__main__":
     _mode = sys.argv[1] if len(sys.argv) > 1 else ""
     try:
-        if not step_aside(_mode):  # else the settings.json hook does this work; running both would do it twice
-            main(_mode)
+        _raw = sys.stdin.read()
+        if not step_aside(_mode, _raw):  # else the settings.json hook does this work; running both would do it twice
+            main(_mode, _raw)
     except Exception as e:
         report(_mode, e)
     sys.exit(0)

@@ -11,6 +11,8 @@ failure there never fails the log write.
 Prints the line written; a `wait` line identical to the last line is not written again. IDs and times are never typed by hand, so they can't drift.
 Lines carry only HH:MM: when the date differs from the log's last date (or the plan's `started:`
 date, for the first line), a marker `-- YYYY-MM-DD` is written first (see clock.py).
+A text with a hand-typed `HH:MM–HH:MM` range that has started but ends over a minute from now is
+refused: log it when it ends. Ranges wholly ahead (a planned window) or across midnight pass.
 --no-record: don't record this write in activity.log (hooks logging an event, e.g. a compaction,
 must not make the goal this session's).
 """
@@ -26,6 +28,20 @@ import fileio  # noqa: E402
 
 KINDS = {"E", "D", "F", "Q", "U"}
 ANY = r"^[EDFQU]\d+ "  # any ID'd line
+RANGE = re.compile(r"(?<![\d:])([01]?\d|2[0-3]):([0-5]\d)\s*[–—-]\s*([01]?\d|2[0-3]):([0-5]\d)(?![\d:])")
+
+
+def future_end(text, now=None):
+    """The refusal for a `HH:MM–HH:MM` range in text that started by now but ends over a minute
+    after now (local clock, as lines are stamped), else None. An end before its start crossed
+    midnight; a start still ahead is a planned window or yesterday's run: both pass."""
+    now = now or datetime.datetime.now()
+    cur = now.hour * 60 + now.minute
+    for m in RANGE.finditer(text or ""):
+        a, b = int(m.group(1)) * 60 + int(m.group(2)), int(m.group(3)) * 60 + int(m.group(4))
+        if a <= b and a <= cur + 1 and b > cur + 1:
+            return f"REFUSED: end time {m.group(3).zfill(2)}:{m.group(4)} is in the future — log it when it ends"
+    return None
 
 
 def write(path, kind, text, record=True, now=None):
@@ -102,6 +118,9 @@ def main():
     args = [a for a in args if a != "--no-record"]
     if len(args) != 3 or args[1] not in KINDS:
         sys.exit(__doc__)
+    late = future_end(args[2])
+    if late:
+        sys.exit(late)
     print(write(args[0], args[1], args[2], record=record))
 
 

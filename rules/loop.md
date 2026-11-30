@@ -21,7 +21,7 @@ Worker → proof → output. **Related tests** = the tests beside the touched fi
 
 ## Cycle
 
-1. **Dispatch** the ready steps in the order of plan-set's `ready:` line (longest chain first), as many as `scripts/resources.py <ready> <store> <slug>` says to `start` (`start=0` → hold, `rules/agents.md` → Concurrency), as background Agent calls in one message. Status `running`; log one `dispatch` line naming them all. Refill as each returns, checking again first.
+1. **Dispatch** the ready steps in the order of plan-set's `ready:` line (longest chain first), as many as `scripts/resources.py <ready> <store> <slug>` says to `start` (`start=0` → hold, `rules/agents.md` → Concurrency), as background Agent calls in one message. Each step `running` (`step.py`; the first one sets an `approved` goal `running`); log one `dispatch` line naming them all. Refill as each returns, checking again first.
 2. **Self-check**: the worker runs the cheapest checks on touched files (format, typecheck) before handing off.
 3. **Verify**: run the step's verify (and checker, if needed) while others work; independent ones in parallel in the background, heavy ones queue on the lock. Status `testing`.
 4. **Pass** → commit (`rules/delivery.md`), then one call: `step.py <plan> S3 done "<evidence, covered files>" --commit <sha> [--crit C2="<evidence>"]` (writes row, notes, `E` line, Criteria evidence, overview). Same call for every status change: `running`, `testing`, `fixing "<failing line>"`, `unverified "<what didn't run>"`.
@@ -61,7 +61,7 @@ Starts when all build and fix steps are done, before the pre-delivery gate; cove
 
 - **Scope**: anything outside the goal → a `parked` line (`plan-set.py <plan> P+ "text=…"`), not work — including existing code breaking a repo rule, unless the goal is about it; new code follows the rules.
 - **Budget**: mandatory; measured by the Stop hook (main thread + this goal's subagents, into the plan header each turn), not estimated. At approval set `budget=` to cover the **tokens likely** plan-set prints (S 300k, M 1M, else `L <n>k|M`; smaller is refused unless `D budget … (tag: user)` accepts it) with `auto-raise` (default: the `auto_raise` setting, filled in by plan-set; user may pick 1x–2x; `1x` = always ask). Every step update prints `budget: <pct>% of <ceiling>`, with a WARNING from 70% — read it. At 70% of the ceiling:
-  - first time, ceiling below approved × auto-raise → the Stop hook raises it to approved × auto-raise and logs `D budget auto-raised to <size> (tag: auto)`; mention it in the overview's next `U` line, continue.
+  - once per goal (never after a `budget auto-raised` line or a budget change since approval), ceiling below approved × auto-raise → the Stop hook raises it to approved × auto-raise and logs `D budget auto-raised to <size> (tag: auto)`; mention it in the overview's next `U` line, continue.
   - after that → stop dispatching, status `waiting`, ask: continue / cut scope / stop. On continue, raise once (`--header budget='L <n>k|M'`) to measured spend + remaining estimate + 30%, never in small steps. **Autonomous** with the rest in the approved plan may raise it itself up to 2× `approved:` (`D budget raised to … (tag: auto)`); plan-set refuses past 2× without `D budget … (tag: user)`.
 - **Stop at done**: all criteria evidenced → deliver. No polish beyond the criteria.
 
@@ -75,4 +75,4 @@ Mid-run user messages, sorted at once:
 
 ## Environment
 
-Before a verify that needs services (DB, Redis, a running app), check them with the `profile.md` command; down → report and wait; absent on this machine → `unverified` (Cycle §8). Run such verifies, and heavy ones, under `scripts/lock.py <store>/.heavy.lock` (goals share the services). Never start, stop, restart or reseed them.
+Before a verify that needs services (DB, Redis, a running app), check them with the `profile.md` command; down → report and wait; absent on this machine → `unverified` (Cycle §8). Run such verifies, and heavy ones, under `scripts/lock.py <store>/.heavy.lock` (goals share the services). So do commits whose hooks build, lint or test (lefthook, husky). Your own heavy commands count against the agent limit: run one only when `resources.py` prints `start` ≥ 1, else wait. Never start, stop, restart or reseed them.

@@ -11,11 +11,14 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import SKILL, S, HOOK, NOW, utc, Base  # noqa: E402,F401
+from helpers import fill_overview  # noqa: E402,F401
 
 sys.path.insert(0, S)
 import fileio  # noqa: E402
 
 HOOK_BUDGET = re.compile(r"(budget: )~?[^/|\n]*(/)")  # the Stop hook's write (hooks/mama-hook.py)
+
+
 
 
 class PlanBase(Base):
@@ -29,6 +32,7 @@ class PlanBase(Base):
         self.run_s("log.py", os.path.join(self.g, "log.md"), "E", "db: none — test")
         self.run_s("log.py", os.path.join(self.g, "log.md"), "E", "playback: confirmed")
         self.run_s("plan-set.py", self.p, "S+", "title=a", "verify=v")
+        fill_overview(self.g)
 
     def ps(self, *args, ok=True):
         return self.run_s("plan-set.py", self.p, *args, ok=ok)
@@ -167,6 +171,7 @@ class Lock(PlanBase):
 class Expectations(Base):
     def test_approval_needs_expectations_then_playback(self):
         g = self.new_goal()
+        fill_overview(g)
         p, log = self.plan(g), os.path.join(g, "log.md")
         self.run_s("plan-set.py", p, "S+", "title=a", "verify=v")
         self.run_s("log.py", log, "E", "research none: test")
@@ -183,6 +188,7 @@ class Expectations(Base):
 
     def test_playback_must_follow_the_database_decision(self):
         g = self.new_goal()
+        fill_overview(g)
         p, log = self.plan(g), os.path.join(g, "log.md")
         self.run_s("plan-set.py", p, "S+", "title=a", "verify=v")
         for line in ("research none: test", "overlap: none — test", "expectations: 9 settled, 0 asked",
@@ -195,6 +201,7 @@ class Expectations(Base):
 
     def test_research_goal_needs_no_database_decision(self):
         g = self.run_s("new-goal.py", self.store, "r", "research", "t").splitlines()[0]
+        fill_overview(g)
         p, log = self.plan(g), os.path.join(g, "log.md")
         self.run_s("plan-set.py", p, "S+", "title=a", "verify=v")
         for line in ("research none: test", "expectations: 9 settled, 0 asked", "playback: confirmed"):
@@ -203,6 +210,7 @@ class Expectations(Base):
 
     def test_a_brief_doesnt_replace_the_overlap_check(self):
         g = self.new_goal(kind="fix")
+        fill_overview(g)
         p, log = self.plan(g), os.path.join(g, "log.md")
         self.run_s("plan-set.py", p, "S+", "title=a", "verify=v")
         for line in ("research: user brief — 5 findings with exact fixes", "expectations: user brief",
@@ -478,6 +486,7 @@ class Tiers(Base):
 
     def test_standard_has_the_full_approval_guards(self):
         g = self.run_s("new-goal.py", self.store, "s", "build", "t", "--tier", "standard").splitlines()[0]
+        fill_overview(g)
         p, log = self.plan(g), os.path.join(g, "log.md")
         self.run_s("plan-set.py", p, "S+", "title=a", "verify=v")
         go = ("plan-set.py", p, "--header", "status=approved", "mode=checkpointed")

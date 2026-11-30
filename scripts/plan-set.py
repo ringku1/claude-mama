@@ -8,6 +8,7 @@ Usage:
   plan-set.py <plan.md> S+ kind=build "title=…" deps=S2 "verify=…" est=15m   # add a step (next id)
   plan-set.py <plan.md> C+ "criterion=…" "proven by=S7"                       # add a criterion
   plan-set.py <plan.md> P+ "text=student side: no design yet"                 # park an out-of-scope idea
+  plan-set.py <plan.md> --check [budget=M]   # before the approval question: lists every refusal, writes nothing
 
 Row columns are matched by the table's header. Header fields are the `key: value`
 pairs in the lines above the first section. Prints what changed and the progress line.
@@ -27,8 +28,14 @@ Guards (they enforce the skill's rules, so state can't drift):
 - tier is quick | standard | full (standard and full share the approval guards above); auto-raise is a
   factor 1.0–2.0, written `1.5x`, set to 1.5x at the first approval unless given; plans from before
   these fields get them added when set
-- the first approval (not quick) refuses a budget size below the tokens likely (estimate.py: past goals'
-  tokens per step × live steps) unless a `D … budget … (tag: user)` line accepts it; no history, no check
+- the first approval (not quick) refuses a budget size below the tokens likely (estimate.py: tokens spent so
+  far + past goals' tokens per step × live steps still to go) unless a `D … budget … (tag: user)` line
+  accepts it; no history, no check
+- the first approval is the first status approved/running from planning/waiting with no `E approved:` (nor
+  `E resume`) line in log.md: a waiting → running at a later checkpoint runs none of its guards
+- the first approval (not quick) is refused while overview.md's title, Goal or Key decisions is the template's
+- `--check` runs every first-approval check without writing: all REFUSED lines, the step table, the estimate,
+  the ready line; exit 1 on any problem, else `check: ok — ready to ask for approval`
 - after any write on a running goal, a last `E … wait …`/`E … waiting` line over 10 min old with a
   `.heartbeat` older than it prints a WARNING that the Stop hook isn't running (no `.heartbeat`: silent)
 - the first approval logs `E approved: mode=<mode> budget=<size> auto-raise=<f>`, once per goal
@@ -45,7 +52,8 @@ Guards (they enforce the skill's rules, so state can't drift):
 - after a step-row change it prints `budget: <pct>% of <ceiling>` from spend.measure, with a WARNING
   at 70% (rules/loop.md → Budget) — never a refusal; nothing when spend can't be measured; the
   header's spend is still the Stop hook's to write
-- every deps change (S+ or a set row) is checked (graph.py): unknown, self and cyclic deps are refused
+- every deps change (S+ or a set row) is checked (graph.py): unknown, self and cyclic deps are refused, and
+  every step's at the first approval
 - steps that can run together (no dep path between them) and own overlapping paths print up to 3 WARNINGs;
   the first approval is refused while any remain unless `D … owns … (tag: user)` accepts them
 - the first approval (not quick tier) is refused while an `F<n> … case:` log line's F id isn't named in the
@@ -74,7 +82,9 @@ import graph  # noqa: E402
 import overview  # noqa: E402
 import settings  # noqa: E402
 import spend  # noqa: E402
-from estimate import FINISHED, budget_tokens, expand, fmt, size_for, split_row, summary, tokens_likely  # noqa: E402
+from estimate import table as estimate_table  # noqa: E402
+from estimate import (FINISHED, budget_arg, budget_tokens, expand, fmt, spent_of, split_row, steps_left,  # noqa: E402
+                      summary, tokens_likely)
 
 NOW = lambda: datetime.datetime.now().strftime("%H:%M")
 MODES = {"checkpointed", "autonomous", "quick"}
@@ -281,54 +291,13 @@ def guard_header(path, lines, updates):
     prev = header_value(lines, "status")
     logp = os.path.join(os.path.dirname(os.path.abspath(path)), "log.md")
     log = open(logp, encoding="utf-8").read() if os.path.exists(logp) else ""
-    first_go = st in ("approved", "running") and prev in ("planning", "waiting") \
-        and not re.search(r"^E\d+ \S+ resume", log, re.M)
-    if first_go and mode != "quick" and not re.search(r"^E\d+ \S+ research", log, re.M):
-        sys.exit("REFUSED: no research recorded. Run the research lenses (rules/research.md), then log "
-                 "`E research: <n> findings, <m> cases, <k> open` — or `E research none: <why>` if this goal needs none.")
-    if first_go and mode != "quick" and not re.search(r"^E\d+ \S+ expectations\b", log, re.M):
-        sys.exit("REFUSED: expectations not covered. Walk the checklist in rules/questions.md → Expectations "
-                 "(each point settled with a source, or asked), then log `E expectations: <n> settled, <m> asked`.")
-    db = [m.start() for m in re.finditer(r"^E\d+ \S+ db\b", log, re.M)]
-    code_goal = header_value(lines, "type") in ("build", "fix", "mixed")
-    issue_goal = is_issue(header_value(lines, "issue"))
-    if first_go and (mode != "quick" or issue_goal) and code_goal and not re.search(r"^E\d+ \S+ overlap\b", log, re.M):
-        sys.exit("REFUSED: no overlap check. Before planning code, check that the work isn't done or under way "
-                 "elsewhere (rules/research.md → Overlap): origin/<base> (`git log origin/<base> -i --grep '<keyword>'`, "
-                 "the files you'd add), and open or merged PRs (`gh pr list --state all --search '<keyword>'`); "
-                 "then log `E overlap: none — <what you searched>` or `E overlap: <what exists> → <what it changes>`. "
-                 "A brief the user brought answers questions; it doesn't replace this check.")
-    if first_go and issue_goal and not CHECKED.search(log):
-        sys.exit("REFUSED: the issue isn't checked yet. Reproduce it on the latest base by its own steps, find the "
-                 "cause (rules/issue.md → Check), then log `E repro: confirmed — <what fails, how>`, or "
-                 "`E repro: already fixed — <commit or PR>` / `E repro: not reproduced — <what you tried>` and ask the user.")
-    if first_go and mode != "quick" and code_goal and not db:
-        sys.exit("REFUSED: no database decision. If research found database changes, propose the whole design "
-                 "and discuss it with the user until they agree (rules/questions.md → Database changes), then log "
-                 "`E db: agreed <n> changes` — or `E db: none — <why>`.")
-    plays = [m.start() for m in re.finditer(r"^E\d+ \S+ playback\b", log, re.M)]
-    if first_go and mode != "quick" and code_goal and plays and plays[-1] < db[-1]:
-        sys.exit("REFUSED: the playback predates the database decision. Show the user what they'll get "
-                 "again, with the agreed design, and log the new `E playback …`.")
-    if first_go and not re.search(r"^E\d+ \S+ playback\b", log, re.M):
-        how = ("in one line (\"You'll get: …\", asked with the quick questions)" if mode == "quick"
-               else "as concrete examples")
-        sys.exit(f"REFUSED: no playback. Show the user what they'll get {how} and let them confirm "
-                 "or correct it (rules/questions.md → Playback), then log `E playback: confirmed` or "
-                 "`E playback: corrected <n>`.")
-    if first_go:
-        text = "\n".join(lines)
-        quick = mode == "quick" or header_value(lines, "tier") == "quick"
-        msg = graph.approval_conflicts(text, log) or (None if quick else graph.cases_refusal(text, log))
-        if msg:
-            sys.exit(msg)
+    first_go = st in ("approved", "running") and first_approval(prev, log)
     budget = updates.get("budget", header_value(lines, "budget"))
-    if first_go and mode != "quick" and not SIZE.fullmatch(budget.split("/")[-1].strip()):
-        sys.exit("REFUSED: no budget ceiling. Set the size with the approval: budget=S, budget=M "
-                 "or budget='L <n>k|M' (e.g. 'L 800k', 'L 1.5M').")
+    if first_go:
+        problems = approval_problems(path, lines, mode, log, budget)
+        if problems:
+            sys.exit(problems[0])
     size = size_of(budget)
-    if first_go and mode != "quick" and size:
-        guard_floor(lines, path, size, log)
     if first_go and size and "auto-raise" not in updates and header_value(lines, "auto-raise") in ("", "—"):
         updates["auto-raise"] = settings.get("auto_raise")  # rules/loop.md → Budget: the Stop hook may raise once
     guard_budget(path, lines, updates, log, first_go or prev in ("planning", ""))
@@ -349,6 +318,98 @@ def guard_header(path, lines, updates):
             print("REMINDER: Trello card linked — post the start comment now (what this goal will change), log `trello`.")
 
 
+def first_approval(prev, log):
+    """A status going to approved/running is the first approval while no `E approved:` line is logged
+    (written at that approval) and the goal never resumed; a waiting → running at a later checkpoint isn't."""
+    return (prev in ("planning", "waiting") and not re.search(r"^E\d+ \S+ approved:", log, re.M)
+            and not re.search(r"^E\d+ \S+ resume", log, re.M))
+
+
+def approval_problems(path, lines, mode, log, budget):
+    """Every check the first approval runs, in order, one REFUSED line each: plan-set refuses with the
+    first, --check lists them all. Reads only."""
+    out = []
+    full = mode != "quick"
+    if full and not re.search(r"^E\d+ \S+ research", log, re.M):
+        out.append("REFUSED: no research recorded. Run the research lenses (rules/research.md), then log "
+                   "`E research: <n> findings, <m> cases, <k> open` — or `E research none: <why>` if this goal needs none.")
+    if full and not re.search(r"^E\d+ \S+ expectations\b", log, re.M):
+        out.append("REFUSED: expectations not covered. Walk the checklist in rules/questions.md → Expectations "
+                   "(each point settled with a source, or asked), then log `E expectations: <n> settled, <m> asked`.")
+    db = [m.start() for m in re.finditer(r"^E\d+ \S+ db\b", log, re.M)]
+    code_goal = header_value(lines, "type") in ("build", "fix", "mixed")
+    issue_goal = is_issue(header_value(lines, "issue"))
+    if (full or issue_goal) and code_goal and not re.search(r"^E\d+ \S+ overlap\b", log, re.M):
+        out.append("REFUSED: no overlap check. Before planning code, check that the work isn't done or under way "
+                   "elsewhere (rules/research.md → Overlap): origin/<base> (`git log origin/<base> -i --grep '<keyword>'`, "
+                   "the files you'd add), and open or merged PRs (`gh pr list --state all --search '<keyword>'`); "
+                   "then log `E overlap: none — <what you searched>` or `E overlap: <what exists> → <what it changes>`. "
+                   "A brief the user brought answers questions; it doesn't replace this check.")
+    if issue_goal and not CHECKED.search(log):
+        out.append("REFUSED: the issue isn't checked yet. Reproduce it on the latest base by its own steps, find the "
+                   "cause (rules/issue.md → Check), then log `E repro: confirmed — <what fails, how>`, or "
+                   "`E repro: already fixed — <commit or PR>` / `E repro: not reproduced — <what you tried>` and ask the user.")
+    if full and code_goal and not db:
+        out.append("REFUSED: no database decision. If research found database changes, propose the whole design "
+                   "and discuss it with the user until they agree (rules/questions.md → Database changes), then log "
+                   "`E db: agreed <n> changes` — or `E db: none — <why>`.")
+    plays = [m.start() for m in re.finditer(r"^E\d+ \S+ playback\b", log, re.M)]
+    if full and code_goal and plays and db and plays[-1] < db[-1]:
+        out.append("REFUSED: the playback predates the database decision. Show the user what they'll get "
+                   "again, with the agreed design, and log the new `E playback …`.")
+    if not plays:
+        how = ("in one line (\"You'll get: …\", asked with the quick questions)" if not full
+               else "as concrete examples")
+        out.append(f"REFUSED: no playback. Show the user what they'll get {how} and let them confirm "
+                   "or correct it (rules/questions.md → Playback), then log `E playback: confirmed` or "
+                   "`E playback: corrected <n>`.")
+    text = "\n".join(lines)
+    quick = not full or header_value(lines, "tier") == "quick"
+    out += graph.deps_problems(text)
+    out += [m for m in (graph.approval_conflicts(text, log), None if quick else graph.cases_refusal(text, log),
+                        None if quick else overview_problem(os.path.dirname(os.path.abspath(path)))) if m]
+    if full and not SIZE.fullmatch(budget.split("/")[-1].strip()):
+        out.append("REFUSED: no budget ceiling. Set the size with the approval: budget=S, budget=M "
+                   "or budget='L <n>k|M' (e.g. 'L 800k', 'L 1.5M').")
+    size = size_of(budget)
+    if full and size:
+        out += [m for m in (floor_problem(lines, path, size, log),) if m]
+    return out
+
+
+OV_PLACEHOLDER = re.compile(r"<(?![!/]|https?:)[^<>\n]*\s[^<>\n]*>")  # `<Goal title in plain words>`
+OV_GUIDE = "Every decision you made yourself"  # the template's guidance bullet under Key decisions
+
+
+def overview_problem(goal):
+    """REFUSED line while overview.md's title, Goal or Key decisions is still the template's; None
+    without an overview (an old goal). Key decisions may be dropped, never left as the template."""
+    try:
+        ov = open(os.path.join(goal, "overview.md"), encoding="utf-8").read()
+    except OSError:
+        return None
+    ov = re.sub(r"(?s)<!-- mama:auto:start -->.*?<!-- mama:auto:end -->|<!--.*?-->", "", ov)
+    secs, sec = {"title": []}, "title"
+    for line in ov.splitlines():
+        if line.startswith("## "):
+            sec = line[3:].strip()
+            secs.setdefault(sec, [])
+        elif line.strip():
+            secs.setdefault(sec, []).append(line)
+    template = lambda l: OV_PLACEHOLDER.search(re.sub(r"`[^`]*`", "", l)) or OV_GUIDE in l
+    title = [l for l in secs["title"] if l.startswith("# ")]
+    bad = [] if title and not template(title[0]) else ["title"]
+    if not secs.get("Goal") or any(template(l) for l in secs["Goal"]):
+        bad.append("Goal")
+    kd = secs.get("Key decisions")
+    if kd is not None and (any(template(l) for l in kd) or not any(l.lstrip()[:1] in "-*" for l in kd)):
+        bad.append("Key decisions")
+    if not bad:
+        return None
+    return (f"REFUSED: overview.md still has template text ({', '.join(bad)}) — write the Goal and Key decisions "
+            "before approval")
+
+
 def auto_raise_value(typed):
     """`<f>x` with f in 1.0–2.0 from `1.5`, `1.5x`, `1`; anything else is refused."""
     m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*[x×]?\s*", typed or "")
@@ -358,18 +419,21 @@ def auto_raise_value(typed):
     return f"{f:g}x"
 
 
-def guard_floor(lines, path, size, log):
-    """A first approval's ceiling covers the tokens past goals say this plan will likely take, unless
-    the user accepted a smaller one (`D budget … (tag: user)`). No history, no check."""
-    likely, rate, n = tokens_likely("\n".join(lines), path)
+def floor_problem(lines, path, size, log):
+    """A first approval's ceiling covers the tokens past goals say this plan will likely take — tokens
+    already spent + steps still to go — unless the user accepted a smaller one (`D budget … (tag: user)`).
+    No history, no check."""
+    text = "\n".join(lines)
+    likely, rate, n = tokens_likely(text, path)
     cap = spend.ceiling(size)
     if likely is None or not cap or cap >= likely or re.search(r"^D\d+ \S+ .*budget.*tag: user", log, re.M):
-        return
-    need = size_for(max(likely, budget_tokens("\n".join(lines), path) or 0))  # size for p80 when known
-    typed = f"budget='{need}'" if " " in need else f"budget={need}"
-    sys.exit(f"REFUSED: budget {size} is below the tokens likely ~{fmt(likely)} (~{fmt(rate)} per step over the "
-             f"last {n} goals). Set {typed} with the approval — or, if the user wants the smaller size, ask them "
-             "and log `D budget <size> accepted … (tag: user)` first.")
+        return None
+    spent, left = spent_of(text), len(steps_left(text))
+    held = f"~{fmt(spent)} spent + {left} steps left" if spent else f"{left} steps"
+    return (f"REFUSED: budget {size} is below the tokens likely ~{fmt(likely)} ({held} × ~{fmt(rate)} per step "
+            f"over the last {n} goals). Set {budget_arg(max(likely, budget_tokens(text, path) or 0))} with the "
+            "approval — or, if the user wants the smaller size, ask them and log "
+            "`D budget <size> accepted … (tag: user)` first.")
 
 
 def size_of(budget):
@@ -458,11 +522,54 @@ def progress(lines):
             return
 
 
+def check(path, updates):
+    """--check: every check the first approval runs, listed without writing anything; then the step
+    table, the estimate and the ready line. 1 when any problem is found, else 0."""
+    lines = open(path, encoding="utf-8").read().split("\n")
+    logp = os.path.join(os.path.dirname(os.path.abspath(path)), "log.md")
+    log = open(logp, encoding="utf-8").read() if os.path.exists(logp) else ""
+    mode = updates.get("mode", header_value(lines, "mode"))
+    if mode not in MODES:  # asked with the approval question: check as the tier will approve
+        mode = "quick" if header_value(lines, "tier") == "quick" else "checkpointed"
+    budget, problems = header_value(lines, "budget"), []
+    if "budget" in updates:
+        try:
+            budget = budget_value(budget, updates["budget"])
+        except SystemExit as e:
+            problems.append(str(e.code))
+    lines = [re.sub(r"budget: [^|]*?( \||$)", lambda m: f"budget: {budget}{m.group(1)}", l, count=1)
+             if l.startswith("budget:") or "| budget:" in l else l for l in lines]
+    problems += approval_problems(path, lines, mode, log, budget)
+    text = "\n".join(lines)
+    for msg in problems:
+        print(msg)
+    hdr, rows = estimate_table(text, "Steps")
+    col = {h: i for i, h in enumerate(hdr)}
+    get = lambda r, k: (r[col[k]] if k in col else "") or "—"
+    print("steps (step · kind · depends on · verify):")
+    for r in rows:
+        if get(r, "status") not in LIVE_EXCLUDED:
+            print(f"  {r[0]} · {get(r, 'kind')} · {get(r, 'deps')} · {get(r, 'verify')}")
+    est = summary(text, path)
+    if est:
+        print(est)
+    ready = graph.ready_line(text)
+    if ready:
+        print(ready)
+    if problems:
+        print(f"check: {len(problems)} problem(s) — fix them before asking for approval")
+        return 1
+    print("check: ok — ready to ask for approval")
+    return 0
+
+
 def main():
     if len(sys.argv) < 3:
         sys.exit(__doc__)
     path, what = sys.argv[1], sys.argv[2]
     updates = parse_updates(sys.argv[3:])
+    if what == "--check":
+        sys.exit(check(path, updates))
     goal = os.path.dirname(os.path.abspath(path))
     with fileio.plan_lock(path):  # the Stop hook writes the measured budget under the same lock
         lines, milestone = edit(path, what, updates)

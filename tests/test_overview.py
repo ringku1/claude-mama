@@ -134,6 +134,24 @@ class Regenerate(Base):
         overview.regenerate(g)
         self.assertNotIn("Should sorting", self.block(g))
 
+    def test_user_decision_without_the_q_id_answers_it(self):
+        log = LOG + "D2 11:00 budget: M is fine (tag: user)\n"
+        g = self.goal(status="waiting", log=log)
+        overview.regenerate(g)
+        self.assertNotIn("## Needs your input", self.block(g))
+
+    def test_decision_citing_another_question_leaves_this_one_open(self):
+        log = LOG + "Q2 11:00 question | Ship on Friday? | options: yes / no\nD2 11:05 decision | Q1 default | a | why: x | tag: user\n"
+        g = self.goal(status="waiting", log=log)
+        overview.regenerate(g)
+        self.assertIn("## Needs your input\n\n- Ship on Friday?", self.block(g))
+
+    def test_auto_decision_does_not_answer(self):
+        log = LOG + "D2 11:00 budget auto-raised to L 1.5M (tag: auto)\n"
+        g = self.goal(status="waiting", log=log)
+        overview.regenerate(g)
+        self.assertIn("- Should sorting be on by default?", self.block(g))
+
     def test_timeline_capped(self):  # failing-first: test_timeline_capped
         log = LOG + "".join(f"U{n} 11:{n:02d} update number {n}\n" for n in range(2, 40))
         g = self.goal(log=log)

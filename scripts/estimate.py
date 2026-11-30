@@ -7,8 +7,9 @@ dependent steps. Adding every step's estimate over-counted parallel goals 3-4×.
 Past goals calibrate it: the metrics lines in the store's lessons.md and the user's
 patterns.md record "est <n>m critical path … actual <m>m (active <k>m)"; the median of
 active / critical path over the last goals scales the estimate (needs 3 of them). Tokens the
-same way: the median measured tokens per step of the last 10 goals in lessons.md (patterns.md
-fills in while lessons.md has under 3) × this plan's steps is the likely spend, to size the budget
+same way: the tokens already spent (the header's `budget: ~<n>k`) + the median measured tokens per step
+of the last 10 goals in lessons.md (patterns.md fills in while lessons.md has under 3) × this plan's
+steps still to go is the likely spend, to size the budget
 from (picked sizes ran from half to 4× of what goals used); plan-set refuses a first approval below it.
 
 Usage: estimate.py <plan.md>   # prints the critical path, the sum, what's left, and the likely time
@@ -187,21 +188,33 @@ def token_rate(plan_path, last=10):
     return (r[mid] if len(r) % 2 else (r[mid - 1] + r[mid]) / 2), len(r)
 
 
+def spent_of(plan_text):
+    """Tokens already spent: the header's `budget: ~<n>k / …` (the Stop hook writes it); 0 when absent."""
+    m = re.search(r"budget: ~(\d+(?:\.\d+)?)([kM])", plan_text or "")
+    return round(float(m.group(1)) * (1_000_000 if m.group(2) == "M" else 1_000)) if m else 0
+
+
+def steps_left(plan_text):
+    """Live steps still to finish (not obsolete/parked, not done/unverified)."""
+    return [x for x in steps_of(plan_text) if x[3] not in SKIP | FINISHED]
+
+
 def tokens_likely(plan_text, plan_path):
-    """(likely tokens, rate, goals) for this plan's live steps; (None, None, 0) without history."""
-    steps = len([x for x in steps_of(plan_text) if x[3] not in SKIP])
-    rate, n = token_rate(plan_path) if plan_path and steps else (None, 0)
-    return (steps * rate if rate is not None else None), rate, n
+    """(likely tokens, rate, goals): tokens already spent + live steps still to finish × the median per
+    step; (None, None, 0) without history."""
+    left = len(steps_left(plan_text))
+    rate, n = token_rate(plan_path) if plan_path and left else (None, 0)
+    return (spent_of(plan_text) + left * rate if rate is not None else None), rate, n
 
 
 def budget_tokens(plan_text, plan_path):
-    """What to size the budget for: live steps × p80 per step with 5+ records, else the median likely value;
-    None without history. (plan-set's refusal still compares against the median.)"""
+    """What to size the budget for: spent + steps left × p80 per step with 5+ records, else the median
+    likely value; None without history. (plan-set's refusal still compares against the median.)"""
     likely, rate, _ = tokens_likely(plan_text, plan_path)
     if likely is None:
         return None
     p80 = p80_rate(plan_path)
-    return likely if p80 is None else max(likely, likely / rate * p80)
+    return likely if p80 is None else max(likely, likely + (p80 - rate) * len(steps_left(plan_text)))
 
 
 def size_for(tokens):
@@ -214,23 +227,33 @@ def size_for(tokens):
     return f"L {m:g}M"
 
 
-def tokens_line(steps, plan_path, size=None):
-    """`tokens likely ~…` for a plan of `steps` live steps, or "" without history."""
+def budget_arg(tokens):
+    """The size that covers `tokens` as typed to plan-set: `budget=M`, `budget='L 3.3M'`."""
+    need = size_for(tokens)
+    return f"budget='{need}'" if " " in need else f"budget={need}"
+
+
+def tokens_line(steps, plan_path, size=None, spent=0):
+    """`tokens likely ~…` for `spent` tokens already used + `steps` live steps still to go, or "" without
+    history; ends with the budget to type when no size is set or the size is under it."""
     rate, n = token_rate(plan_path) if plan_path and steps else (None, 0)
     if rate is None:
         return ""
-    likely = steps * rate
-    out = f"tokens likely ~{fmt(likely)} ({steps} steps × ~{fmt(rate)} per step, last {n} goals"
+    likely = spent + steps * rate
+    held = f"~{fmt(spent)} spent + {steps} steps left" if spent else f"{steps} steps"
+    out = f"tokens likely ~{fmt(likely)} ({held} × ~{fmt(rate)} per step, last {n} goals"
     p80 = p80_rate(plan_path)
-    out += (f", p80 ~{fmt(max(steps * p80, likely))})" if p80 is not None else ")")
+    high = max(spent + steps * p80, likely) if p80 is not None else likely
+    out += (f", p80 ~{fmt(high)})" if p80 is not None else ")")
     try:
         import spend
         cap = spend.ceiling(size) if size else None
     except Exception:
         cap = None
     if cap and cap < likely:
-        want = size_for(max(steps * p80, likely) if p80 is not None else likely)
-        out += f" — over the budget size {size}: size it to cover this (pick budget={want})"
+        out += f" — over the budget size {size}: size it to cover this ({budget_arg(high)})"
+    elif not cap:
+        out += f" — to cover it: {budget_arg(high)}"
     return out
 
 
@@ -251,7 +274,8 @@ def summary(plan_text, plan_path=None):
         out += (f" · likely ~{max(round(cp * k), 1)}m, ~{round(left * k)}m left "
                 f"(past goals took ×{k:.2f} of the critical path, last {n})")
     size = re.search(r"budget: [^/|\n]*/ ([^|\n]+)", plan_text)
-    tok = tokens_line(len([x for x in s if x[3] not in SKIP]), plan_path, size.group(1).strip() if size else None)
+    tok = tokens_line(len(steps_left(plan_text)), plan_path, size.group(1).strip() if size else None,
+                      spent_of(plan_text))
     return out + ("\n" + tok if tok else "")
 
 

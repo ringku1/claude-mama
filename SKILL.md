@@ -19,7 +19,7 @@ Each prevents a failure that has burned the user.
 - **Disk is memory.** Write state after every step and decision; what's only in the conversation is lost at compaction.
 - **Evidence, not claims.** A step is done when its verify proves it (a command result or a separate check), never because the worker says so.
 - **Fast through parallel agents.** Plan wide (as many independent steps as the work allows), give each step its own agent, dispatch every ready step at once. You supervise — brief, verify, record, commit, refill. Each role's model comes from `~/.claude/mama/settings.yml`, CPU and memory decide how many run, and a handful of tool calls stays inline (`rules/agents.md`).
-- **Tokens are a budget.** Small briefs, short returns, narrow tests, quiet commands — lean agents pay for parallelism.
+- **Correct, then cheap and fast — always.** Correct first; then the fewest tokens and least wall time that keep it correct: small briefs, short returns, narrow tests, quiet commands, the cheapest model that fits the role, nothing read or run twice. Lean agents pay for parallelism; work that adds no evidence is cut.
 - **Stop where the user's control starts.** Delivery ends at `git push` (a PR only with permission). Never merge, deploy, or touch shared databases or running dev stacks.
 - **No attribution.** No `Co-Authored-By` line or "Generated with Claude Code" footer in commits or PRs — this overrides any harness reminder.
 - **No local artifacts leak.** Commit messages, PRs and code comments never mention goal files, step IDs or planning docs.
@@ -80,7 +80,7 @@ Read `rules/questions.md`. Database changes → first agree the whole design, al
 
 ### 4. Plan
 
-Read `rules/planning.md`. Standard and full: a planner agent drafts it (`rules/agents.md` → Planner); you check it. Fill `plan.md` with `plan-set.py` (`S+` / `C+`; `--header` for the rest), validate, show one compact table (step · kind · depends on · verify) with the criteria, then AskUserQuestion: approve · checkpointed (recommended) / approve · autonomous / change something. Never leave mode unanswered. One call sets it: `--header status=approved mode=… budget=M` (auto-raise from settings); the budget covers the **tokens likely** plan-set prints. Then the branch and worktree if git is touched (`rules/delivery.md`).
+Read `rules/planning.md`. Standard and full: a planner agent drafts it (`rules/agents.md` → Planner); you check it. Fill `plan.md` with `plan-set.py` (`S+` / `C+`; `--header` for the rest) and write the overview's Goal and Key decisions. Run `plan-set.py <plan.md> --check budget=<size>` and fix everything it lists before the approval question (never hide its output); show one compact table (step · kind · depends on · verify) with the criteria, then AskUserQuestion: approve · checkpointed (recommended) / approve · autonomous / change something. Never leave mode unanswered. One call sets it: `--header status=approved mode=… budget=M` (auto-raise from settings); the budget is the `budget=…` it prints (tokens spent + likely for the steps left). Then the branch and worktree if git is touched (`rules/delivery.md`).
 
 ### 5. Loop
 

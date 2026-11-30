@@ -791,6 +791,22 @@ class Metrics(CloseBase):
         self.assertNotIn("before it starts", self.close(g))
 
 
+class Archived(CloseBase):
+    def test_archived_goal_is_checked_against_its_store(self):
+        # <store>/.archive/<slug>: the store is the parent of .archive (profile.md, lessons.md live there), and an
+        # archive made before .heartbeat was kept has none — no "Stop hook never ran" for it
+        g = self.ready_goal()
+        os.remove(os.path.join(g, ".heartbeat"))
+        self.append_log(g, "E90 23:50 dispatch S1 — build", "E91 23:51 wait on S1", "E92 23:53 S1 done")
+        os.makedirs(os.path.join(self.store, ".archive"))
+        archived = os.path.join(self.store, ".archive", "demo")
+        os.rename(g, archived)
+        out = self.close(archived)
+        self.assertNotIn("no profile.md in the store", out)
+        self.assertNotIn(".heartbeat", out)
+        self.assertNotIn("no metrics line", out)
+
+
 class Tables(unittest.TestCase):
     def test_one_parser(self):
         sys.path.insert(0, S)

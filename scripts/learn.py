@@ -6,6 +6,9 @@ Usage:
   learn.py contra  "<pattern>"             # the user did the opposite (counts against it; twice in a row → Watching)
   learn.py stated  "<pattern>" [section]   # the user said it outright → learned at once
   learn.py choice  <mode|pr|base> "<value>"  # what the user picked at approval: one tally line per kind
+  learn.py replace "<old pattern or a unique part of it>" "<new pattern>" [stated|seen]
+                                           # the user overrode a line: the old one goes, the new one is
+                                           # recorded (stated, the default → learned at once)
   learn.py goal    "<what it was> (<type>, <n> steps): est <m>m / <size>, actual <m>m / ~<n>k"
   … --repo <store>   # a preference that holds only in this repo: <store>/patterns.md, which wins there
 
@@ -21,6 +24,8 @@ Counts read `— <s> of <m> —`: s = times seen, m = all observations (old `<n>
 rewritten on their next write). A line is learned at s >= 3 and (s+1)/(m+2) >= 0.75, else it sits in Watching;
 a seen/contra that crosses that moves it to [section] (default "How you like things done") or back.
 seen/stated of `mode:`/`pr:`/`base:` text is refused: use `choice`.
+replace finds the old line in any section by its pattern text, or by a part of it that only one line has;
+no match or several is refused (several are listed).
 Sections: "Choices you make", "How you like things done", "Corrections you've made".
 """
 import datetime, difflib, os, re, shutil, sys
@@ -126,6 +131,15 @@ def fresh():
     return [l for l in t.split("\n") if not l.startswith("- <")]
 
 
+USAGE = """usage:
+  learn.py seen|stated "<pattern>" [section]
+  learn.py contra "<pattern>"
+  learn.py replace "<old pattern or a unique part of it>" "<new pattern>" [stated|seen]
+  learn.py choice <mode|pr|base> "<value>"     e.g. learn.py choice pr "auto"
+  learn.py goal "<what it was> (<type>, <n> steps): est … / <size>, actual … / ~<n>k"
+  … [--repo <store>] [--new]   (more: learn.py --help)"""
+KINDS = {"seen", "contra", "stated", "goal", "choice", "replace"}
+
 CHOICES = {"mode": {"checkpointed", "autonomous", "quick"}, "pr": {"ask-at-end", "auto", "none"}, "base": None}
 CHOICE_SECTION = "## Choices you make"
 
@@ -148,6 +162,77 @@ def choice(lines, key, value, today):
     return line
 
 
+def pattern_lines(lines):
+    """(index, pattern text) of every pattern line, any section; template placeholders skipped."""
+    return [(i, l[2:].split(" — ")[0].strip()) for i, l in enumerate(lines)
+            if l.startswith("- ") and not l.startswith("- <")]
+
+
+def match_old(lines, text):
+    """The one line `text` names: its exact pattern text, else the only line containing it."""
+    key = text.strip().lower()
+    pats = pattern_lines(lines)
+    exact = [i for i, p in pats if p.lower() == key]
+    hits = exact or [i for i, p in pats if key in p.lower()]
+    if not hits:
+        sys.exit(f"REFUSED: no pattern line matches {text!r}; copy its words from patterns.md")
+    if len(hits) > 1:
+        sys.exit(f"REFUSED: {text!r} matches {len(hits)} lines; give more of the one to replace:\n"
+                 + "\n".join(lines[i] for i in hits))
+    return hits[0]
+
+
+def observe(lines, kind, text, section, force, today):
+    """seen / contra / stated of one pattern; returns the line written ("" when one was dropped)."""
+    i = find(lines, text)
+    if i is None and kind == "contra":
+        sys.exit(f"not found: {text!r}. To record what the user wants instead, use: learn.py seen \"<their preference>\"")
+    near = similar(lines, text) if i is None and not force else None
+    if near:
+        print(f"SIMILAR, not added: {near}\nCount it there: learn.py {kind} \"{near[2:].split(' — ')[0]}\" "
+              "— or, if it really is a different pattern, rerun with --new.")
+        sys.exit(2)
+    old = lines.pop(i) if i is not None else None
+    where = section_of(lines, i) if i is not None else WATCH
+    if old and " — stated — " in old and kind != "stated":
+        # a stated preference keeps its status; only the date moves
+        if kind == "contra":
+            print(f"NOTE: the user went against a stated preference — ask once if it changed: {text}")
+        lines.insert(i, re.sub(r" — last \S+$", f" — last {today}", old))
+        return lines[i]
+    sn, m, streak = 0, 0, 0
+    if old:
+        c = re.search(r" — (\d+) of (\d+) — ", old)
+        o = re.search(r" — (\d+)/(\d+) — ", old)
+        if c:
+            sn, m = int(c.group(1)), int(c.group(2))
+        elif o:  # old n/m (seen − contra / all): seen = (m + n) / 2
+            sn, m = (int(o.group(2)) + int(o.group(1))) // 2, int(o.group(2))
+        elif " — stated — " in old:
+            sn, m = 3, 3
+        streak = 1 if STREAK in old else 0
+    if kind == "stated":
+        line, where = f"- {text} — stated — last {today}", (section if where == WATCH or not old else where)
+    else:
+        # a seen resets the contradiction streak; two contras in a row demote a learned line
+        sn, m = (sn + 1, m + 1) if kind == "seen" else (sn, m + 1)
+        streak = streak + 1 if kind == "contra" else 0
+        if kind == "contra" and where != WATCH and streak >= 2:
+            where, streak = WATCH, 0
+        if is_learned(sn, m):
+            if where == WATCH:
+                where = section
+        else:
+            where = WATCH
+        line = f"- {text} — {sn} of {m}" + (f" — {STREAK}" if streak else "") + f" — last {today}"
+        if kind == "contra" and (sn + 1) / (m + 2) <= 0.5:
+            print(f"dropped: {text} (contradicted)")
+            line = None
+    if line:
+        insert(lines, where, line)
+    return line or ""
+
+
 def main():
     global PATH, LOCK
     force = "--new" in sys.argv
@@ -155,25 +240,39 @@ def main():
     if "--repo" in argv:
         i = argv.index("--repo")
         if i + 1 >= len(argv):
-            sys.exit(__doc__)
+            sys.exit(USAGE)
         store = argv[i + 1]
         del argv[i:i + 2]
         PATH, LOCK = os.path.join(store, "patterns.md"), os.path.join(store, ".shared.lock")
-    if len(argv) < 3 or argv[1] not in {"seen", "contra", "stated", "goal", "choice"}:
+    if len(argv) > 1 and argv[1] in ("-h", "--help"):
         sys.exit(__doc__)
+    if len(argv) < 3 or argv[1] not in KINDS:
+        sys.exit(USAGE)
     if argv[1] == "choice":
+        if len(argv) == 3:  # `choice pr=auto` / `choice "pr: auto"`
+            m = re.fullmatch(r"\s*(\w+)\s*[:=]\s*(.+)", argv[2])
+            if m:
+                argv[2:] = [m.group(1).lower(), m.group(2)]
         if len(argv) != 4 or argv[2] not in CHOICES:
-            sys.exit(f"usage: learn.py choice <{'|'.join(CHOICES)}> \"<value>\"")
+            sys.exit(f"usage: learn.py choice <{'|'.join(CHOICES)}> \"<value>\"   e.g. learn.py choice pr \"auto\"")
         key, value = argv[2], " ".join(argv[3].split()).lower()
         if CHOICES[key] is not None and value not in CHOICES[key]:
             sys.exit(f"REFUSED: {key} is one of {' | '.join(sorted(CHOICES[key]))}")
         if not value or "×" in value or "·" in value or " — " in value:
             sys.exit("REFUSED: a choice is a few plain words")
+    if argv[1] == "replace":
+        if len(argv) not in (4, 5) or (len(argv) == 5 and argv[4] not in ("stated", "seen")):
+            sys.exit(USAGE)
+        if not argv[2].strip() or not argv[3].strip():
+            sys.exit(USAGE)
     kind, text = argv[1], " ".join(argv[2].split())
-    mt = re.match(r"(mode|pr|base):", text.lower())
-    if kind in ("seen", "stated") and mt:
-        sys.exit(f"REFUSED: {mt.group(1)} picks are tallied, not worded: learn.py choice mode|pr|base \"<value>\"")
-    section = "## " + (argv[3] if len(argv) > 3 else DEFAULT)
+    new = " ".join(argv[3].split()) if kind == "replace" else ""
+    for t in (text, new) if kind in ("seen", "stated", "replace") else ():
+        mt = re.match(r"(mode|pr|base):", t.lower())
+        if mt:
+            sys.exit(f"REFUSED: {mt.group(1)} picks are tallied, not worded: learn.py choice mode|pr|base \"<value>\" "
+                     f"(e.g. learn.py choice {mt.group(1)} \"<value>\")")
+    section = "## " + (argv[3] if len(argv) > 3 and kind != "replace" else DEFAULT)
     today = datetime.date.today().isoformat()
     os.makedirs(os.path.dirname(PATH), exist_ok=True)
     with open(LOCK, "a+") as lk, fileio.locked(lk):
@@ -186,56 +285,18 @@ def main():
             insert(lines, GOALS, f"- {text} — last {today}")
             trim_goals(lines)
             out = lines[[i for i, l in enumerate(lines) if l.startswith(f"- {text}")][-1]]
+        elif kind == "replace":
+            i = match_old(lines, text)
+            sec = section_of(lines, i)
+            if sec in (GOALS, CHOICE_SECTION):
+                sys.exit(f"REFUSED: {lines[i]!r} is a {sec[3:]} line; replace pattern lines only")
+            gone = lines.pop(i)
+            print(f"removed: {gone}")
+            mode = argv[4] if len(argv) == 5 else "stated"
+            keep = sec if sec != WATCH and sec.startswith("## ") else "## " + DEFAULT
+            out = observe(lines, mode, new, keep, True, today)
         else:
-            i = find(lines, text)
-            if i is None and kind == "contra":
-                sys.exit(f"not found: {text!r}. To record what the user wants instead, use: learn.py seen \"<their preference>\"")
-            near = similar(lines, text) if i is None and not force else None
-            if near:
-                print(f"SIMILAR, not added: {near}\nCount it there: learn.py {kind} \"{near[2:].split(' — ')[0]}\" "
-                      "— or, if it really is a different pattern, rerun with --new.")
-                sys.exit(2)
-            old = lines.pop(i) if i is not None else None
-            where = section_of(lines, i) if i is not None else WATCH
-            if old and " — stated — " in old and kind != "stated":
-                # a stated preference keeps its status; only the date moves
-                if kind == "contra":
-                    print(f"NOTE: the user went against a stated preference — ask once if it changed: {text}")
-                lines.insert(i, re.sub(r" — last \S+$", f" — last {today}", old))
-                save(lines)
-                print(lines[i])
-                return
-            sn, m, streak = 0, 0, 0
-            if old:
-                c = re.search(r" — (\d+) of (\d+) — ", old)
-                o = re.search(r" — (\d+)/(\d+) — ", old)
-                if c:
-                    sn, m = int(c.group(1)), int(c.group(2))
-                elif o:  # old n/m (seen − contra / all): seen = (m + n) / 2
-                    sn, m = (int(o.group(2)) + int(o.group(1))) // 2, int(o.group(2))
-                elif " — stated — " in old:
-                    sn, m = 3, 3
-                streak = 1 if STREAK in old else 0
-            if kind == "stated":
-                line, where = f"- {text} — stated — last {today}", (section if where == WATCH or not old else where)
-            else:
-                # a seen resets the contradiction streak; two contras in a row demote a learned line
-                sn, m = (sn + 1, m + 1) if kind == "seen" else (sn, m + 1)
-                streak = streak + 1 if kind == "contra" else 0
-                if kind == "contra" and where != WATCH and streak >= 2:
-                    where, streak = WATCH, 0
-                if is_learned(sn, m):
-                    if where == WATCH:
-                        where = section
-                else:
-                    where = WATCH
-                line = f"- {text} — {sn} of {m}" + (f" — {STREAK}" if streak else "") + f" — last {today}"
-                if kind == "contra" and (sn + 1) / (m + 2) <= 0.5:
-                    print(f"dropped: {text} (contradicted)")
-                    line = None
-            if line:
-                insert(lines, where, line)
-            out = line or ""
+            out = observe(lines, kind, text, section, force, today)
         save(lines)
     print(out)
 

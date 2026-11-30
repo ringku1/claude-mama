@@ -72,6 +72,21 @@ def check_deps(text, sid):
     return f"REFUSED: dependency cycle {'→'.join(cyc)}" if cyc else None
 
 
+def deps_problems(text):
+    """Every step's deps problem (unknown, itself, cycle), each once: a cycle is named from its first step."""
+    out, named = [], set()
+    for sid in steps(text):
+        msg = None if sid in named else check_deps(text, sid)
+        if not msg:
+            continue
+        if " cycle " in msg:
+            named |= set(msg.split(" cycle ", 1)[1].split("→"))
+        msg = msg.replace("REFUSED: unknown deps", f"REFUSED: {sid} has unknown deps")
+        if msg not in out:
+            out.append(msg)
+    return out
+
+
 def ancestors(g):
     """{id: set of every step it reaches through deps}."""
     memo = {}
@@ -155,8 +170,9 @@ def ready_line(text):
 
 
 def uncovered_cases(plan_text, log):
-    """F ids of `F<n> HH:MM case:` log lines not referenced in the plan's Criteria/Steps/Parked or a D/P log line."""
-    cases = re.findall(r"^(F\d+) \S+ case:", log, re.M)
+    """F ids of F log lines whose text has `case:` (`F4 13:21 case: …`, `F4 13:21 1942 case: …`) not
+    referenced in the plan's Criteria/Steps/Parked or a D/P log line."""
+    cases = re.findall(r"^(F\d+) \S+ .*?\bcase:", log, re.M)
     if not cases:
         return []
     m = re.search(r"^## Criteria\b.*", plan_text, re.M | re.S)

@@ -7,7 +7,7 @@ generated block: regenerate() rewrites only what is between them, from state:
   ## Done means       criteria, [x] with their evidence once it is recorded
   ## Timeline         the goal's start, the plan approval, and every `U` log line (last 12 rows)
   ## Where we are     n of m parts, what is being worked on, what is ready next
-  ## Needs your input only while waiting: the last open question
+  ## Needs your input only while waiting: the last open question (no D cites it, no user D after it)
 Step titles stand in for step IDs; this goal's IDs (plan steps and criteria, log lines) and
 file:line refs are dropped from any text shown — other ID-shaped words (S3, Q4) are kept.
 Everything outside the markers (title, Goal, Key decisions, Final report …) is hand-written.
@@ -140,12 +140,16 @@ def where(plan, ids):
 
 
 def open_question(logtext, ids):
-    """The text of the last question no decision refers to, or None."""
+    """The text of the last open question, or None. A later D line citing it answers it; so does any
+    later user decision (`tag: user`) that cites no question — answers often don't say which Q."""
     qs = list(re.finditer(r"^Q(\d+) \d\d:\d\d (.*)$", logtext, re.M))
     for m in reversed(qs):
         n, text = m.groups()
-        if re.search(rf"^D\d+ .*\bQ{n}\b", logtext[m.end():], re.M):
+        after = logtext[m.end():]
+        if re.search(rf"^D\d+ .*\bQ{n}\b", after, re.M):
             continue  # a later decision answers it
+        if re.search(r"^D\d+ (?!.*\bQ\d+\b).*\btag: user\b", after, re.M):
+            return None  # the user decided since, citing no Q: it closes this one and those before it
         parts = [p.strip() for p in re.split(r"(?<!\\)\|", text)]
         q = parts[1] if len(parts) > 1 and parts[0].lower() == "question" else parts[0]
         return plain(q, ids) or None

@@ -14,6 +14,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import HOOK, NOW, S, SKILL, Base, utc  # noqa: E402,F401
 
 
+def fill_overview(goal):
+    """Write the overview's title, Goal and Key decisions (a first approval refuses the template's)."""
+    p = os.path.join(goal, "overview.md")
+    s = open(p, encoding="utf-8").read().replace("# <Goal title in plain words>", "# Demo")
+    s = re.sub(r"(?s)## Goal\n.*?(?=\n## )", "## Goal\n\nBuild the demo.\n", s)
+    s = re.sub(r"(?s)## Key decisions\n.*?(?=\n## )", "## Key decisions\n\n- Kept the default.\n", s)
+    open(p, "w", encoding="utf-8").write(s)
+
+
 class HookBase(Base):
     def transcript(self, sid):
         return os.path.join(self.home, ".claude", "projects", "p", f"{sid}.jsonl")
@@ -41,6 +50,7 @@ class HookBase(Base):
         self.run_s("log.py", os.path.join(g, "log.md"), "E", "db: none — test", sid=sid)
         self.run_s("log.py", os.path.join(g, "log.md"), "E", "playback: confirmed", sid=sid)
         self.run_s("plan-set.py", self.plan(g), "S+", "title=a", "verify=v", sid=sid)
+        fill_overview(g)
         self.run_s("plan-set.py", self.plan(g), "--header", "status=running", "mode=autonomous", "budget=M", sid=sid)
         os.utime(os.path.join(g, "overview.md"))  # overview fresh
         return g
@@ -161,6 +171,59 @@ class WhoseGoal(HookBase):
         self.hook("sessionstart", PATH=no_git)
         self.hook("sessionstart", cwd=self.tmp)  # not a repo
         self.assertFalse(os.path.exists(errors) and "sessionstart" in self.read(errors))
+
+
+class Resume(HookBase):
+    """SessionStart on resume (claude --resume / --continue): a new process, so background agents the previous
+    one started may be gone; the goal with work in flight is named. Startup prints nothing."""
+
+    def start(self, source, sid="sess-a"):
+        out = self.hook("sessionstart", sid=sid, raw=json.dumps(
+            {"cwd": self.repo, "session_id": sid, "source": source, "transcript_path": self.transcript(sid)}))
+        return json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
+
+    LOST = ("agents started by the previous session may have stopped: check each in-progress step (its agent "
+            "may be gone — redo or re-dispatch it), then continue the loop")
+
+    def test_resume_names_work_in_flight(self):
+        g = self.running_goal()
+        self.run_s("log.py", os.path.join(g, "log.md"), "E", "dispatch planner")
+        ctx = self.start("resume")
+        self.assertIn("This session was resumed", ctx)
+        self.assertIn("This session's goal is 'demo'", ctx)
+        self.assertIn("Never adopt another session's goal by guess", ctx)
+        self.assertIn("Goal 'demo' had work in flight (log ends `dispatch planner`): " + self.LOST, ctx)
+        self.assertNotIn("compacted", ctx)
+
+    def test_resume_names_steps_in_progress(self):
+        g = self.running_goal()
+        self.run_s("plan-set.py", self.plan(g), "S1", "status=running")
+        self.run_s("log.py", os.path.join(g, "log.md"), "E", "S1 checked")  # not a wait: the steps count
+        self.assertIn("(steps in progress: S1 running): " + self.LOST, self.start("resume"))
+
+    def test_resume_without_work_in_flight_only_lists(self):
+        g = self.running_goal()
+        self.run_s("log.py", os.path.join(g, "log.md"), "E", "S1 checked")
+        ctx = self.start("resume")
+        self.assertIn("- demo — running", ctx)
+        self.assertNotIn("in flight", ctx)
+
+    def test_another_sessions_work_in_flight_is_not_claimed(self):
+        g = self.running_goal(sid="sess-x")
+        self.run_s("log.py", os.path.join(g, "log.md"), "E", "build done; wait final gate", sid="sess-x")
+        ctx = self.start("resume", sid="sess-b")
+        self.assertIn("None of them is recorded as this session's", ctx)
+        self.assertIn("had work in flight (log ends `build done; wait final gate`); if it is this session's goal: ", ctx)
+
+    def test_startup_and_clear_print_nothing(self):
+        g = self.running_goal()
+        self.run_s("log.py", os.path.join(g, "log.md"), "E", "dispatch S1")
+        for source in ("startup", "clear"):
+            self.assertEqual(self.start(source), "", source)
+
+    def test_resume_without_open_goals_prints_nothing(self):
+        self.assertEqual(self.start("resume"), "")
+        self.assertEqual(self.start("compact"), "")
 
 
 class Stop(HookBase):
@@ -328,6 +391,17 @@ class OnceOnly(HookBase):
         self.hook("sessionstart", raw="[1, 2]", MAMA_VIA=self.market())
         self.assertFalse(os.path.exists(errors))
 
+    def test_session_start_steps_aside_only_for_its_matcher(self):
+        # an older one-liner registers SessionStart for compact only: the plugin copy handles resume itself
+        self.running_goal()
+        settings = json.loads(self.one_liner(event="SessionStart"))
+        settings["hooks"]["SessionStart"][0]["matcher"] = "compact"
+        self.settings(json.dumps(settings))
+        resume = json.dumps({"cwd": self.repo, "session_id": "sess-a", "source": "resume"})
+        self.assertIn("This session was resumed", self.hook("sessionstart", raw=resume, MAMA_VIA=self.market()))
+        compact = json.dumps({"cwd": self.repo, "session_id": "sess-a", "source": "compact"})
+        self.assertEqual(self.hook("sessionstart", raw=compact, MAMA_VIA=self.market()), "")
+
     def test_exec_form_needs_its_interpreter_file(self):
         # brew upgraded python: the one-liner's script is there but its interpreter is gone, so it can't run.
         # A bare name or a WindowsApps stub isn't the interpreter install.py writes either: the plugin runs
@@ -466,6 +540,32 @@ class Lean(HookBase):
         self.run_s("log.py", os.path.join(g, "log.md"), "E", "dispatch S1 S2")
         self.assertEqual(self.hook("stop"), "")
 
+    def test_wait_clause_in_an_e_line_counts_as_waiting(self):
+        g = self.running_goal()
+        log = os.path.join(g, "log.md")
+        for text in ("fixes pushed; wait final gate", "S2 back, dispatch S3", "hunt 1 fixed;wait ci"):
+            with self.subTest(text=text):
+                self.run_s("log.py", log, "E", text)
+                self.assertEqual(self.hook("stop"), "")
+        for text in ("waited on the gate", "note: wait for it", "D-like dispatcher ready"):
+            with self.subTest(text=text):
+                self.run_s("log.py", log, "E", text)
+                if os.path.exists(os.path.join(g, ".last-block")):
+                    os.remove(os.path.join(g, ".last-block"))  # the same block again, not suppressed
+                reason = json.loads(self.hook("stop"))["reason"]
+                self.assertIn("still marked running", reason)
+                self.assertIn(f'scripts/log.py {os.path.join(g, "log.md")} E "wait <what>"', reason)
+
+    def test_archived_goal_never_blocks(self):
+        # /mama done moved it to <store>/.archive/<slug>; a late log line from this session must not block
+        g = self.running_goal()
+        archived = os.path.join(self.store, ".archive", "demo")
+        os.makedirs(os.path.dirname(archived))
+        os.rename(g, archived)
+        self.run_s("log.py", os.path.join(archived, "log.md"), "E", "late note after done")
+        self.assertEqual(self.hook("stop"), "")
+        self.assertFalse(os.path.exists(os.path.join(archived, ".last-block")))
+
     def test_budget_at_70_autonomous_raises_itself(self):
         g = self.running_goal()  # autonomous, M = 1M
         self.run_s("plan-set.py", self.plan(g), "--header", "auto-raise=1x")  # the hook never raises it
@@ -573,6 +673,42 @@ class Lean(HookBase):
                 reason = json.loads(self.hook("stop"))["reason"]
                 self.assertIn("Budget at 73%", reason)
                 self.assertEqual(self.read(os.path.join(g, "log.md")).count("auto-raised"), 1)
+
+    def test_no_second_auto_raise_after_the_user_raised(self):
+        # auto-raised to 1.5M, then the user chose 5M (it becomes approved): at 70% of 5M the hook asks, never 7.5M
+        g = self.auto_raise_goal()
+        log = os.path.join(g, "log.md")
+        self.spend(g, 800000)
+        self.assertEqual(self.hook("stop"), "")
+        self.run_s("log.py", log, "D", "budget: continue with L 5M (tag: user)")
+        self.run_s("log.py", log, "E", "learn none")
+        self.run_s("plan-set.py", self.plan(g), "--header", "budget=L 5M")
+        self.assertIn("approved: L 5M", self.read(self.plan(g)))
+        self.run_s("log.py", log, "E", "wait agent 2")
+        self.spend(g, 2900000)  # 3.7M of 5M: 74%
+        reason = json.loads(self.hook("stop"))["reason"]
+        self.assertIn("Budget at 74%", reason)
+        self.assertRegex(self.read(self.plan(g)), r"budget: ~3700k / L 5M \|")
+        self.assertEqual(self.read(log).count("auto-raised"), 1)
+
+    def test_no_auto_raise_after_a_user_budget_change(self):
+        g = self.auto_raise_goal()
+        log = os.path.join(g, "log.md")
+        self.run_s("log.py", log, "D", "budget: make it L 1.2M (tag: user)")
+        self.run_s("log.py", log, "E", "learn none")
+        self.run_s("plan-set.py", self.plan(g), "--header", "budget=L 1.2M")
+        self.run_s("log.py", log, "E", "wait agent")
+        self.spend(g, 900000)  # 75% of 1.2M
+        self.assertIn("Budget at 75%", json.loads(self.hook("stop"))["reason"])
+        self.assertNotIn("auto-raised", self.read(log))
+
+    def test_no_auto_raise_when_one_is_logged(self):
+        g = self.auto_raise_goal()
+        self.run_s("log.py", os.path.join(g, "log.md"), "D", "budget auto-raised to L 1.5M (tag: auto)")
+        self.run_s("log.py", os.path.join(g, "log.md"), "E", "wait agent")
+        self.spend(g, 800000)
+        self.assertIn("Budget at 80%", json.loads(self.hook("stop"))["reason"])
+        self.assertEqual(self.read(os.path.join(g, "log.md")).count("auto-raised"), 1)
 
     def test_spend_past_the_raised_ceiling_still_asks(self):
         g = self.auto_raise_goal()

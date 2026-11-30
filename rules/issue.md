@@ -45,5 +45,6 @@ Once CI is green (or `E ci none`) and any PR is open, post to each place in `iss
 - **PR review comment:** reply in its thread (`gh api repos/<o>/<r>/pulls/<n>/comments/<id>/replies -f body=…`); never resolve it.
 - **Other PR:** `gh pr comment`.
 - **A PR this goal opens:** its body links every issue.
+- **On merge:** the card's after-merge move and comment run at `/mama done`, which checks the PR is merged first (`rules/delivery.md` → Done).
 
 Log each successful post: `E reported <comment url, or the place's url> — <one line>`. Not posted (no connector/access) → `E reported <url> — not posted: <why>`, text in the final message. The close check refuses an issue goal until each place has a report logged after the last push, CI result and repro.

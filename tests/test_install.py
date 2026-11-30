@@ -60,6 +60,18 @@ class Install(unittest.TestCase):
         self.install("--remove")
         self.assertEqual(self.settings()["hooks"], {"Stop": [{"hooks": [{"type": "command", "command": "x"}]}]})
 
+    def test_session_start_on_compact_and_resume(self):
+        # a resumed session (claude --resume) is a new process: the hook tells it which goals had agents in flight
+        self.install()
+        entries = self.settings()["hooks"]["SessionStart"]
+        self.assertEqual([e.get("matcher") for e in entries], ["compact", "resume"])
+        for e in entries:
+            self.assertEqual(e["hooks"][0]["args"][1], "sessionstart")
+        self.install()  # re-run: still one entry per matcher
+        self.assertEqual(len(self.settings()["hooks"]["SessionStart"]), 2)
+        self.install("--remove")
+        self.assertNotIn("hooks", self.settings())
+
     def test_backup_keeps_the_original(self):
         self.write_settings('{"theme": "original"}')
         self.install()

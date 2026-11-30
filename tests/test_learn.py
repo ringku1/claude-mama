@@ -173,6 +173,46 @@ class LearnLean(Learn):
         self.learn("choice", "pr", "none", "--repo", self.store)
         self.assertIn("- pr: none ×1", open(repo_p, encoding="utf-8").read())
 
+    def test_replace_drops_the_old_line_and_states_the_new(self):
+        self.learn("stated", "One PR per card")
+        self.learn("seen", "Short replies")
+        out = self.run_s("learn.py", "replace", "PR per card", "One PR for all the goal's issues")
+        self.assertIn("removed: - One PR per card — stated — last ", out)
+        text = open(self.path(), encoding="utf-8").read()
+        self.assertNotIn("One PR per card", text)
+        sec, line = self.section("One PR for all the goal's issues")
+        self.assertEqual(sec, LEARNED)
+        self.assertIn(" — stated — last ", line)
+        self.assertIsNotNone(self.section("Short replies")[1])  # others untouched
+
+    def test_replace_as_seen_and_from_watching(self):
+        self.learn("seen", "Tabs for indentation")
+        self.run_s("learn.py", "replace", "Tabs for indentation", "Spaces for indentation", "seen")
+        self.assertEqual(self.section("Tabs for indentation"), (None, None))
+        sec, line = self.section("Spaces for indentation")
+        self.assertEqual(sec, WATCH)
+        self.assertIn(" — 1 of 1 — ", line)
+
+    def test_replace_refuses_no_match_or_several(self):
+        self.learn("stated", "One PR per card")
+        self.learn("stated", "One commit per card", "--new")
+        before = open(self.path(), encoding="utf-8").read()
+        r = self.run_s("learn.py", "replace", "per card", "x y z", ok=False)
+        self.assertIn("REFUSED: 'per card' matches 2 lines", r)
+        r = self.run_s("learn.py", "replace", "nothing like it", "x y z", ok=False)
+        self.assertIn("REFUSED: no pattern line matches 'nothing like it'", r)
+        self.assertIn("usage", self.run_s("learn.py", "replace", "One PR per card", ok=False))
+        self.assertIn("learn.py choice", self.run_s("learn.py", "replace", "One PR per card", "pr: auto", ok=False))
+        self.assertEqual(open(self.path(), encoding="utf-8").read(), before)
+
+    def test_usage_shows_choice_and_replace(self):
+        r = self.run_s("learn.py", "pick", "x", ok=False)
+        self.assertIn('learn.py choice <mode|pr|base> "<value>"', r)
+        self.assertIn("learn.py replace", r)
+        self.assertIn('e.g. learn.py choice pr "auto"', self.run_s("learn.py", "choice", "auto", ok=False))
+        self.learn("choice", "pr=auto")  # key=value is read as two arguments
+        self.assertIn("- pr: auto ×1", open(self.path(), encoding="utf-8").read())
+
     def test_goals_keep_the_last_12(self):
         for n in range(15):
             self.learn("goal", f"goal {n} (fix, 1 steps): est {n + 1}m critical path / S, actual 1m / ~1k")

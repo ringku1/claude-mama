@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -82,6 +83,8 @@ class Cleanup(Base):
     def test_a_merged_goal_is_cleaned_and_archived(self):
         wt = self.worktree("mama-demo", "feat/x")
         self.goal(branch="feat/x", worktree=".claude/worktrees/mama-demo")
+        for dot in (".heartbeat", ".spend-cache.json", ".last-block"):
+            open(os.path.join(self.store, "demo", dot), "w").close()
         self.git("merge", "-q", "feat/x")
         self.git("push", "-q", "origin", "main")
         out = self.clean()
@@ -93,7 +96,7 @@ class Cleanup(Base):
         self.assertFalse(os.path.exists(os.path.join(self.store, "demo")))
         self.assertTrue(os.path.isfile(os.path.join(archived, "plan.md")))
         self.assertRegex(self.read(os.path.join(archived, "log.md")), r"(?m)^E\d+ \d\d:\d\d cleaned: 3 removed")
-        self.assertEqual([n for n in os.listdir(archived) if n.startswith(".")], [])
+        self.assertEqual([n for n in os.listdir(archived) if n.startswith(".")], [".heartbeat"])  # caches go; close-check reads it
         self.assertTrue(self.on_origin("main"))  # the base stays
         self.assertNotIn("demo", self.run_s("list.py", self.store))
 
@@ -185,6 +188,43 @@ class Cleanup(Base):
         out = self.clean(env=env)
         self.assertIn("kept branch feat/x on origin — PR #7 open", out)
         self.assertTrue(self.on_origin("feat/x"))
+
+    def fake_gh(self, state):
+        """A gh on PATH whose `pr view` says state and whose `pr list` finds nothing."""
+        bin_ = tempfile.mkdtemp(dir=self.tmp)
+        gh = os.path.join(bin_, "gh")
+        with open(gh, "w") as f:
+            f.write(f"#!{sys.executable}\nimport json, sys\n"
+                    f"if 'view' in sys.argv:\n    print(json.dumps({{'state': {state!r}, 'mergedAt': None}}))\n")
+        os.chmod(gh, 0o755)
+        env = self.env()
+        env["PATH"] = bin_ + os.pathsep + env.get("PATH", "")
+        return env
+
+    def pr_goal(self):
+        g = self.goal()
+        url = "https://github.com/o/r/pull/12"
+        s = self.read(self.plan(g))
+        s = re.sub(r"(?m)^(.*?)\bpr: [^|\n]*", lambda m: m.group(1) + f"pr: {url} ", s, count=1)
+        open(self.plan(g), "w", encoding="utf-8").write(s)
+        self.assertIn(f"pr: {url}", self.read(self.plan(g)))
+        return g, url
+
+    @unittest.skipIf(os.name == "nt", "the fake gh is a shebang script")
+    def test_an_open_pr_waits_for_the_merge(self):
+        g, url = self.pr_goal()
+        out = self.clean(ok=False, env=self.fake_gh("OPEN"))
+        self.assertIn(f"REFUSED: PR still open ({url}) — run `/mama done` again after it merges", out)
+        self.assertTrue(os.path.isfile(self.plan(g)))  # nothing archived
+        self.assertNotIn("cleaned", self.read(os.path.join(g, "log.md")))
+        self.clean("demo", "--pr-open", env=self.fake_gh("OPEN"))  # the user said archive anyway
+        self.assertTrue(os.path.isdir(os.path.join(self.store, ".archive", "demo")))
+
+    @unittest.skipIf(os.name == "nt", "the fake gh is a shebang script")
+    def test_a_merged_pr_is_cleaned(self):
+        self.pr_goal()
+        self.clean(env=self.fake_gh("MERGED"))
+        self.assertTrue(os.path.isdir(os.path.join(self.store, ".archive", "demo")))
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ Claude's folder is $CLAUDE_CONFIG_DIR when set, else ~/.claude (%USERPROFILE%\\.
 
 1. Puts the skill at <claude folder>/skills/mama:
    a symlink to this folder (a directory junction on Windows), or nothing if it's already there.
-2. Registers its three hooks (PreCompact, SessionStart on compact, Stop) in <claude folder>/settings.json
+2. Registers its three hooks (PreCompact, SessionStart on compact and on resume, Stop) in <claude folder>/settings.json
    in exec form — this Python's absolute path plus the hook script's — so no shell, `~` or
    `python3`-vs-`python` differences matter. Other settings are kept; the first time, the original is saved
    as settings.json.bak (never overwritten later). An unreadable settings.json is left untouched.
@@ -38,7 +38,9 @@ CLAUDE = os.path.abspath(  # one separator style (mklink reads "/x" as a switch)
     os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join("~", ".claude")))
 DEST = os.path.join(CLAUDE, "skills", "mama")
 SETTINGS = os.path.join(CLAUDE, "settings.json")
-EVENTS = {"PreCompact": ("precompact", None), "SessionStart": ("sessionstart", "compact"), "Stop": ("stop", None)}
+# event -> (mama-hook.py mode, matchers: one entry each; None = no matcher)
+EVENTS = {"PreCompact": ("precompact", (None,)), "SessionStart": ("sessionstart", ("compact", "resume")),
+          "Stop": ("stop", (None,))}
 # Claude Code also loads <claude folder>/skills/mama as this plugin (the folder has .claude-plugin/). It must stay on
 # (off hides /mama); its hooks step aside for ours. Earlier versions wrote it as false, which every run removes.
 SKILLS_DIR_PLUGIN = "mama@skills-dir"
@@ -91,9 +93,9 @@ def update_hooks(remove):
             shutil.copy2(SETTINGS, SETTINGS + ".bak")
     hooks = settings.setdefault("hooks", {})
     hook = os.path.join(DEST, "hooks", "mama-hook.py")
-    for event, (mode, matcher) in EVENTS.items():
+    for event, (mode, matchers) in EVENTS.items():
         kept = [e for e in hooks.get(event, []) if not is_mama(e)]
-        if not remove:
+        for matcher in ([] if remove else matchers):
             entry = {"hooks": [{"type": "command", "command": sys.executable, "args": [hook, mode], "timeout": 10}]}
             if matcher:
                 entry = {"matcher": matcher, **entry}

@@ -63,6 +63,15 @@ class Settings(Base):
         self.assertLess(time.time() - t, 15)  # --wait 0 measures once more and returns
         self.assertEqual(self.values(out)["start"], "0")
 
+    def test_resources_print_the_models_on_the_first_line(self):
+        self.write("coder: sonnet\nplanner: opus\noperator: haiku\neffort: high\n")
+        self.new_goal()
+        out = self.run_s("resources.py", "6", self.store, "demo")
+        first = out.splitlines()[0]
+        self.assertRegex(first, r"^limit=\d+ running=0 start=\d+ read_limit=\d+ cores=")
+        self.assertTrue(first.endswith(" planner=opus coder=sonnet operator=haiku effort=high"), first)
+        self.assertNotIn("models:", out)
+
     def test_nothing_running_always_starts_one(self):
         self.write("cores_per_agent: 16\nram_per_agent_gb: 64\n")  # a machine far too small
         self.new_goal()

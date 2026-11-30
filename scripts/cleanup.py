@@ -2,10 +2,12 @@
 """Clean up what a finished goal left behind (`/mama done`, rules/delivery.md → Done).
 
 Usage:
-  cleanup.py <store> <slug> [--dry-run] [--archive-only] [--worktree <path>]... [--branch [<repo>:]<name>]...
+  cleanup.py <store> <slug> [--dry-run] [--archive-only] [--pr-open] [--worktree <path>]... [--branch [<repo>:]<name>]...
 
-Refuses a goal that isn't closed (status done or aborted): close it first. Then, deleting only work
-that is safe elsewhere:
+Refuses a goal that isn't closed (status done or aborted): close it first. Refuses a done goal whose PR
+(header `pr:` and `E pr <url>` lines; `gh pr view`) is still open: its after-merge duties (card move,
+comment, branch delete) wait for the merge — run it again then; --pr-open archives anyway (only when the
+user says so). gh missing or unsure: not refused. Then, deleting only work that is safe elsewhere:
 - worktrees: the goal's (`<main checkout>/.claude/worktrees/mama-<slug>`, `…-<n>` per card, `….S<n>` per
   step), the header's `worktree:` paths and each --worktree; never a main checkout. Removed with
   `git worktree remove` (never forced) only when clean and every commit is on a remote; else kept.
@@ -16,11 +18,12 @@ that is safe elsewhere:
   while its PR is open. Never the base, the default branch, main/master, a checked-out branch or one
   an open goal of the store names in its plan.md or log.md.
 - the goal folder: logs `E cleaned: …`, then moves to `<store>/.archive/<slug>/` (a taken name gets
-  `-2`, `-3`…) without its dot-files (caches, locks). A goal already there is cleaned in place.
+  `-2`, `-3`…) without its dot-files (caches, locks; .heartbeat stays). A goal already there is cleaned in place.
 --dry-run prints what would happen and changes nothing (it still fetches). --archive-only touches no
 worktree or branch: it only logs and moves the folder.
 Prints one line per item (removed / deleted / kept — why) and a summary line. Exit 2 on a refusal.
 """
+import json
 import os
 import re
 import shutil
@@ -133,6 +136,31 @@ def pr_state(repo, branch):
     return None
 
 
+PR_URL = re.compile(r"https://github\.com/[^/\s]+/[^/\s]+/pull/\d+")
+
+
+def goal_prs(goal_dir, head):
+    """The goal's PR links: the header's `pr:` and each `E pr <url>` log line."""
+    try:
+        with open(os.path.join(goal_dir, "log.md"), encoding="utf-8", errors="replace") as f:
+            log = f.read()
+    except OSError:
+        log = ""
+    lines = [head.get("pr", "")] + re.findall(r"^E\d+ \S+ pr (.*)$", log, re.M)
+    return list(dict.fromkeys(u for text in lines for u in PR_URL.findall(text)))
+
+
+def pr_view(repo, url):
+    """The PR's state from `gh pr view` ('OPEN', 'MERGED', 'CLOSED'), or None when gh can't tell."""
+    try:
+        r = subprocess.run(["gh", "pr", "view", url, "--json", "state,mergedAt"], cwd=repo, capture_output=True,
+                           text=True, timeout=30, env=ENV)
+        state = json.loads(r.stdout).get("state") if r.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError):
+        return None
+    return state if isinstance(state, str) else None
+
+
 class Run:
     def __init__(self, dry):
         self.dry, self.lines, self.done, self.kept, self.removed = dry, [], [], [], set()
@@ -235,19 +263,21 @@ def archive(store, goal_dir, slug):
     shutil.move(goal_dir, dest)
     for name in os.listdir(dest):
         p = os.path.join(dest, name)
-        if name.startswith(".") and os.path.isfile(p):
+        if name.startswith(".") and name != ".heartbeat" and os.path.isfile(p):  # close-check reads .heartbeat
             os.remove(p)
     return dest
 
 
 def parse(argv):
-    args, dry, only, wts, brs, i = [], False, False, [], [], 0
+    args, dry, only, pr_open, wts, brs, i = [], False, False, False, [], [], 0
     while i < len(argv):
         a = argv[i]
         if a == "--dry-run":
             dry = True
         elif a == "--archive-only":
             only = True
+        elif a == "--pr-open":
+            pr_open = True
         elif a in ("--worktree", "--branch") and i + 1 < len(argv):
             (wts if a == "--worktree" else brs).append(argv[i + 1])
             i += 1
@@ -258,11 +288,11 @@ def parse(argv):
         i += 1
     if len(args) != 2:
         sys.exit(__doc__)
-    return args[0], args[1], dry, only, wts, brs
+    return args[0], args[1], dry, only, pr_open, wts, brs
 
 
 def main():
-    store, slug, dry, only, extra_wts, extra_brs = parse(sys.argv[1:])
+    store, slug, dry, only, pr_open, extra_wts, extra_brs = parse(sys.argv[1:])
     store = os.path.abspath(store)
     goal_dir, archived = os.path.join(store, slug), False
     if not os.path.isfile(os.path.join(goal_dir, "plan.md")):
@@ -276,6 +306,13 @@ def main():
               "or abort it, then run this again.")
         sys.exit(2)
     main_checkout = os.path.dirname(os.path.dirname(store))
+    open_prs = [] if pr_open or status != "done" else [
+        u for u in goal_prs(goal_dir, head) if pr_view(main_checkout, u) == "OPEN"]
+    if open_prs:
+        print(f"REFUSED: PR still open ({', '.join(open_prs)}) — run `/mama done` again after it merges: the "
+              "after-merge duties (card move and comment per profile.md/CONTRIBUTING, the merged branch's "
+              "deletion) wait for it. To archive anyway, only if the user says so: add --pr-open.")
+        sys.exit(2)
     others = [s for s in os.listdir(store) if s != slug and os.path.isdir(os.path.join(store, s))]
     run = Run(dry)
     run.main = main_checkout

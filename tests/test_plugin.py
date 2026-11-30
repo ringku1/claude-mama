@@ -3,6 +3,7 @@
 
 Never touches the real ~/.claude: HOME, USERPROFILE and CLAUDE_CONFIG_DIR point into a temp dir.
 """
+import ast
 import json
 import os
 import re
@@ -21,8 +22,9 @@ HOOKS = os.path.join(SKILL, "hooks", "hooks.json")
 INSTALL = os.path.join(SKILL, "install.py")
 BASH = shutil.which("bash")
 CLAUDE = shutil.which("claude")
-# install.py's EVENTS: event -> (mama-hook.py mode, matcher)
-EVENTS = {"PreCompact": ("precompact", None), "SessionStart": ("sessionstart", "compact"), "Stop": ("stop", None)}
+# install.py's EVENTS: event -> (mama-hook.py mode, matchers: one entry each)
+EVENTS = {"PreCompact": ("precompact", (None,)), "SessionStart": ("sessionstart", ("compact", "resume")),
+          "Stop": ("stop", (None,))}
 
 
 def load(path):
@@ -52,20 +54,29 @@ class Manifests(unittest.TestCase):
         with open(os.path.join(SKILL, "SKILL.md"), encoding="utf-8") as f:
             self.assertRegex(f.read(), r"(?m)\A---\n(?:.*\n)*?name: mama\n")
 
+    def test_events_copy_is_install_pys(self):
+        with open(INSTALL, encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        [node] = [n for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "EVENTS"]
+        self.assertEqual(ast.literal_eval(node.value), EVENTS)
+
     def test_hooks_match_install_py(self):
         hooks = load(HOOKS)["hooks"]
         self.assertEqual(set(hooks), set(EVENTS))
-        for event, (mode, matcher) in EVENTS.items():
-            [entry] = hooks[event]
-            self.assertEqual(entry.get("matcher"), matcher, event)
-            [h] = entry["hooks"]
-            self.assertEqual(h["type"], "command")
-            self.assertNotIn("args", h)  # shell form: Git Bash on Windows, so scripts/py can find Python
-            self.assertEqual(h["shell"], "bash")
-            self.assertEqual(h["command"], 'MAMA_VIA="${CLAUDE_PLUGIN_ROOT}" bash "${CLAUDE_PLUGIN_ROOT}/scripts/py" '
-                                           f'"${{CLAUDE_PLUGIN_ROOT}}/hooks/mama-hook.py" {mode}')
-            for rel in re.findall(r"\$\{CLAUDE_PLUGIN_ROOT\}/([^\"]+)", h["command"]):
-                self.assertTrue(os.path.isfile(os.path.join(SKILL, rel)), rel)
+        for event, (mode, matchers) in EVENTS.items():
+            self.assertEqual([e.get("matcher") for e in hooks[event]], list(matchers), event)
+            for entry in hooks[event]:
+                [h] = entry["hooks"]
+                self.check_command(h, mode)
+
+    def check_command(self, h, mode):
+        self.assertEqual(h["type"], "command")
+        self.assertNotIn("args", h)  # shell form: Git Bash on Windows, so scripts/py can find Python
+        self.assertEqual(h["shell"], "bash")
+        self.assertEqual(h["command"], 'MAMA_VIA="${CLAUDE_PLUGIN_ROOT}" bash "${CLAUDE_PLUGIN_ROOT}/scripts/py" '
+                                       f'"${{CLAUDE_PLUGIN_ROOT}}/hooks/mama-hook.py" {mode}')
+        for rel in re.findall(r"\$\{CLAUDE_PLUGIN_ROOT\}/([^\"]+)", h["command"]):
+            self.assertTrue(os.path.isfile(os.path.join(SKILL, rel)), rel)
 
     def run_plugin_hook(self, tmp, event, stdin):
         cmd = load(HOOKS)["hooks"][event][0]["hooks"][0]["command"]
