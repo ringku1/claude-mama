@@ -219,7 +219,7 @@ class UserLines(Base):
             raise RuntimeError("boom")
         overview.regenerate = boom
         try:
-            line = logmod.write(os.path.join(g, "log.md"), "U", "Still logged")
+            line = logmod.write(os.path.join(g, "log.md"), "U", "Still logged", record=False)
         finally:
             overview.regenerate = orig
         self.assertRegex(line, r"^U1 \d\d:\d\d Still logged$")

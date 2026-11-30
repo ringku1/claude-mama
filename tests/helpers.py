@@ -19,6 +19,12 @@ _ROOT = tempfile.mkdtemp(prefix="mama-tests-")
 tempfile.tempdir = _ROOT
 atexit.register(shutil.rmtree, _ROOT, True)
 
+# A test that calls a script's function in-process (not through run_s) still runs with the real HOME;
+# without a session id, activity.record writes nothing there, so it can never claim a goal in the real
+# ~/.claude/mama/activity.log for the session that runs the tests.
+for _k in [k for k in os.environ if k.startswith("CLAUDE_CODE_SESSION")]:
+    del os.environ[_k]
+
 SKILL = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 S = os.path.join(SKILL, "scripts")
 HOOK = os.path.join(SKILL, "hooks", "mama-hook.py")
