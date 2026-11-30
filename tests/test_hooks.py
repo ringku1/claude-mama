@@ -554,7 +554,8 @@ class Lean(HookBase):
                     os.remove(os.path.join(g, ".last-block"))  # the same block again, not suppressed
                 reason = json.loads(self.hook("stop"))["reason"]
                 self.assertIn("still marked running", reason)
-                self.assertIn(f'scripts/log.py {os.path.join(g, "log.md")} E "wait <what>"', reason)
+                # the goal's own log path (temp paths differ: /private/var on macOS, short names on Windows)
+                self.assertRegex(reason, r'scripts/log\.py \S*demo[\\/]log\.md E "wait <what>"')
 
     def test_archived_goal_never_blocks(self):
         # /mama done moved it to <store>/.archive/<slug>; a late log line from this session must not block
